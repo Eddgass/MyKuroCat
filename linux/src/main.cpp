@@ -45,6 +45,8 @@ static constexpr const char* APP_VERSION = KUROCAT_VERSION_STR;
 // Other KuroCat builds scan installed binaries for this marker (see readBinaryVersion) to find the
 // newest copy WITHOUT executing it. Always derived from KUROCAT_VERSION_STR.
 __attribute__((used)) static const char kVersionMarker[] = "KUROCAT_VERSION=" KUROCAT_VERSION_STR;
+// Self-update is switched off in this fork; no update requests or downloads are started.
+static constexpr bool kSelfUpdateEnabled = false;
 // Release page shown when an update cannot be installed automatically. The in-app updater only
 // installs a tarball whose SHA-256 matches the digest GitHub publishes for the release asset
 // (see shared/UpdateVerify.hpp); the WorkBuddy mirror is just a faster place to fetch the same bytes.
@@ -823,6 +825,7 @@ static std::string fetchUrlBody(const char* url) {
 static void startInAppUpdate();
 
 static void startAsyncUpdateCheck(bool manual, int delayMs = 0) {
+    if (!kSelfUpdateEnabled) return;
     if (g_app) {
         if (g_app->isCheckingUpdates) {
             if (manual) g_app->pendingManualUpdateCheck = true;
@@ -992,6 +995,7 @@ static void writeUserDesktopEntry(const std::string& exePath) {
 }
 
 static void startInAppUpdate() {
+    if (!kSelfUpdateEnabled) return;
     if (!g_app || g_app->isUpdating) return;
     if (!kuro_update::isLowerHex64(g_app->availableUpdateSha256) || g_app->availableUpdateGithubPath.empty()) {
         // No GitHub-published checksum for this release: never install unverified bytes.
@@ -2685,7 +2689,7 @@ static void showPopupMenu(LinuxApp& app, GdkEventButton* evt) {
             showChangelogDialog();
         }));
     }
-    if (!app.availableUpdateVersion.empty()) {
+    if (kSelfUpdateEnabled && !app.availableUpdateVersion.empty()) {
         std::string lbl = app.isUpdating
             ? (std::string(tr("⏳ 正在下载更新 ", "⏳ Downloading update ", "⏳ Загрузка обновления ")) + app.availableUpdateVersion + "...")
             : (std::string(tr("🆕 发现新版本 ", "🆕 Update Available ", "🆕 Доступно обновление ")) + app.availableUpdateVersion);
@@ -2698,11 +2702,11 @@ static void showPopupMenu(LinuxApp& app, GdkEventButton* evt) {
                 startInAppUpdate();
             }));
         }
-    } else if (app.isCheckingUpdates) {
+    } else if (kSelfUpdateEnabled && app.isCheckingUpdates) {
         GtkWidget* item = gtk_menu_item_new_with_label(tr("⏳ 正在检查更新...", "⏳ Checking for Updates...", "⏳ Проверка обновлений..."));
         gtk_widget_set_sensitive(item, FALSE);
         gtk_menu_shell_append(GTK_MENU_SHELL(menu), item);
-    } else {
+    } else if (kSelfUpdateEnabled) {
         std::string lbl = std::string(tr("检查更新 (当前 v", "Check for Updates (v", "Проверить обновления (v")) + APP_VERSION + ")";
         addAction(lbl.c_str(), G_CALLBACK(+[](GtkMenuItem*, gpointer) {
             startAsyncUpdateCheck(true, 0);

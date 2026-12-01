@@ -19,7 +19,11 @@ enum class CatCoatTheme : int {
     Shorthair = 2,
     OrangeWhite = 3,
     Dazed = 4,
-    Tabby = 5
+    Tabby = 5,
+    Meimei = 6,
+    Mumu = 7,
+    Didi = 8,
+    Tiaotiao = 9
 };
 
 enum class KeyboardTheme : int {
@@ -35,7 +39,8 @@ enum class EyeColorTheme : int {
     IceCyan = 3,
     SoftAmber = 4,
     ReferenceHazel = 5,
-    OliveGold = 6
+    OliveGold = 6,
+    DeepAmber = 7
 };
 
 // UI language (CatSettings::language): 0 = 简体中文, 1 = English, 2 = Русский. See shared/UiLanguage.hpp.
@@ -159,9 +164,9 @@ struct CatSettings {
         alwaysOnTop      = readDword(L"AlwaysOnTop", 1) != 0;
         runAsAdmin       = readDword(L"RunAsAdmin", 0) != 0;
         scale            = std::clamp((float)readDword(L"ScalePct", 100) / 100.0f, 0.45f, 2.50f);
-        coatTheme        = (CatCoatTheme)std::clamp((int)readDword(L"CoatTheme", 0), 0, static_cast<int>(CatCoatTheme::Tabby));
+        coatTheme        = (CatCoatTheme)std::clamp((int)readDword(L"CoatTheme", 0), 0, static_cast<int>(CatCoatTheme::Tiaotiao));
         keyboardTheme    = (KeyboardTheme)std::clamp((int)readDword(L"KeyboardTheme", 0), 0, 2);
-        eyeTheme         = (EyeColorTheme)std::clamp((int)readDword(L"EyeTheme", 0), 0, (int)EyeColorTheme::OliveGold);
+        eyeTheme         = (EyeColorTheme)std::clamp((int)readDword(L"EyeTheme", 0), 0, (int)EyeColorTheme::DeepAmber);
         overrideSkinIris = readDword(L"OverrideSkinIris", 0) != 0;
         {
             wchar_t buf[32] = {0};

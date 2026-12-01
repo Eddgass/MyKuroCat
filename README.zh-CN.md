@@ -62,9 +62,9 @@ KuroCat 是一只蹲在桌面上、守着小键盘和鼠标的小黑猫。它会
 - **键盘跑马灯**：彗星追光沿键盘对角线扫过，按键越多速度越快、尾迹越长，色相每圈轮转（可单独开关）。
 - **摸头 & 打瞌睡**：轻撸猫头触发惬意闭眼 `— —` 与微光粒子，闲置久了自动打瞌睡冒 `z`。
 - **鼠标穿透**：透明区域自动穿透，支持「完全鼠标穿透」防游戏误触，以及开机自启。
-- **皮肤与统计**：内置经典小黑猫 / 挖煤暹罗猫 / 美短 / 橘白猫 / 狸花猫，支持导入社区 `.kurocat` 皮肤与 `.kurokb` 键盘；3 套键盘配色、6+ 种瞳色、5 档尺寸，自带今日击键数与实时 KPM。
+- **皮肤与统计**：内置经典小黑猫 / 挖煤暹罗猫 / 美短 / 橘白猫 / 狸花猫；本 fork 的 Windows 版另有参考 `pic/` 照片绘制的四只私猫皮肤：**妹妹**（银灰虎斑加白）、**木木**（英短蓝猫与浅色口鼻）、**弟弟**（高大苗条、猞猁耳尖毛与长胡子）、**条条**（细长狸花猫与花边围脖）。支持导入社区 `.kurocat` 皮肤与 `.kurokb` 键盘；3 套键盘配色、6+ 种瞳色、5 档尺寸，自带今日击键数与实时 KPM。
 - **三种界面语言**：简体中文 / English / Русский，三端均可在「设置 → 语言」中切换。
-- **自动更新校验**：应用内更新只安装 SHA-256 与 GitHub Release 公布值一致的安装包（国内镜像仅作为更快的下载源）。
+- **本 fork 的更新策略**：三端均禁用应用内更新检查与下载；上游的 SHA-256 校验更新器仍保留在源码中，但不会启动。
 
 <details>
 <summary><b>内置皮肤 6 态预览</b></summary>
@@ -128,6 +128,13 @@ build.bat
 cmake -B build && cmake --build build --config Release
 ```
 
+**Linux / macOS 使用 MinGW-w64 交叉编译 Windows 版：**
+```bash
+sudo apt install g++-mingw-w64-x86-64   # Debian / Ubuntu
+cd windows && ./build-cross.sh           # 输出 KuroCat.exe，内嵌 DPI manifest
+```
+在 VMware 共享文件夹（如 `/mnt/hgfs/...`）中编译时，Windows 宿主机可直接测试生成的可执行文件；需要 MSVC 构建时使用 `build.bat` 或 CI。
+
 </details>
 
 ### Linux & 统信 UOS / 银河麒麟 (x86_64 & ARM64)
@@ -190,6 +197,7 @@ KuroCat/
 ├── Resources/                  # macOS Info.plist & AppIcon.icns
 ├── build.sh                    # macOS 编译脚本
 ├── windows/                    # Windows 原生 C++17 (Win32 + GDI+ + Raw Input)
+│   └── build-cross.sh          # Linux / macOS 的 MinGW-w64 交叉编译脚本
 ├── linux/                      # Linux & UOS 原生 C++17 (GTK3 + Cairo + XInput2 + evdev)
 ├── mcp/                        # KuroCat MCP Server (Node.js 零依赖)
 ├── docs/                       # 皮肤格式规范与截图文档
@@ -202,7 +210,7 @@ KuroCat/
 
 ## 隐私与代码签名
 
-- **隐私承诺**：KuroCat 的所有键鼠硬件信号**仅在本地内存实时驱动桌宠动画与计数**，**绝不记录按键内容、绝不写日志**；除检查更新外无任何联网行为，源码完全开源可审计。
+- **隐私承诺**：KuroCat 的所有键鼠硬件信号**仅在本地内存实时驱动桌宠动画与计数**，**绝不记录按键内容、绝不写日志**；本 fork 已关闭三端自动更新，桌面应用不会主动发起更新联网请求。
 - **Code Signing Policy**：Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
   - **Committers & Reviewers**: Project maintainers of `chanke17/KuroCat` (reproducibly built via GitHub Actions).
   - **Approvers**: Repository owner (`chanke17`).

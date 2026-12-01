@@ -26,19 +26,7 @@ using std::max;
 #include <mmdeviceapi.h>
 #include <audiopolicy.h>
 #include <endpointvolume.h>
-// Some MinGW SDKs only forward-declare this Vista COM interface.
-#if defined(__MINGW32__) && !defined(__IAudioMeterInformation_INTERFACE_DEFINED__)
-#define __IAudioMeterInformation_INTERFACE_DEFINED__
-MIDL_INTERFACE("C02216F6-8C67-4B5B-9D00-D008E73E0064")
-IAudioMeterInformation : public IUnknown {
-    virtual HRESULT STDMETHODCALLTYPE GetPeakValue(float*) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetMeteringChannelCount(UINT*) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetChannelsPeakValues(UINT, float*) = 0;
-    virtual HRESULT STDMETHODCALLTYPE QueryHardwareSupport(DWORD*) = 0;
-};
-__CRT_UUID_DECL(IAudioMeterInformation, 0xc02216f6, 0x8c67, 0x4b5b,
-    0x9d, 0x00, 0xd0, 0x08, 0xe7, 0x3e, 0x00, 0x64)
-#endif
+#include "MingwCompat.hpp"
 #include <string>
 #include <vector>
 #include <initializer_list>
@@ -88,6 +76,8 @@ constexpr const wchar_t* VERSION_PROP = L"KuroCatVersion"; // set on the tray ow
 constexpr const wchar_t* TRAY_OWNER_CLASS = L"KuroCatTrayOwnerClass";
 constexpr const wchar_t* OVERLAY_CLASS = L"KuroCatOverlayWindowClass";
 constexpr double FRAME_INTERVAL = 1.0 / 60.0;
+// Self-update is switched off in this fork; no update requests or downloads are started.
+constexpr bool kSelfUpdateEnabled = false;
 // Release page shown when an update cannot be installed automatically. The in-app updater only
 // installs an exe whose SHA-256 matches the digest GitHub publishes for the release asset
 // (see shared/UpdateVerify.hpp); the WorkBuddy mirror is just a faster place to fetch the same bytes.
@@ -131,6 +121,10 @@ enum MenuCmd : UINT {
     CMD_COAT_SHORTHAIR,
     CMD_COAT_ORANGE_WHITE,
     CMD_COAT_DAZED,
+    CMD_COAT_MEIMEI,
+    CMD_COAT_MUMU,
+    CMD_COAT_DIDI,
+    CMD_COAT_TIAOTIAO,
     CMD_KB_MILK,
     CMD_KB_HACKER,
     CMD_KB_RETRO,
@@ -155,6 +149,7 @@ enum MenuCmd : UINT {
     CMD_QUIT,
     CMD_COAT_TABBY,
     CMD_EYE_OLIVE_GOLD,
+    CMD_EYE_DEEP_AMBER,
     CMD_TABLET_AUTO,
     CMD_TABLET_ON,
     CMD_TABLET_OFF,
@@ -564,6 +559,10 @@ std::wstring localizedSkinName(int lang, const SkinSpec& skin) {
         if (skin.id == "builtin:3") return pickLang(lang, L"\u6A58\u767D\u732B", L"Orange & White Cat", L"Рыже-белый кот");
         if (skin.id == "builtin:4") return pickLang(lang, L"\u5446\u732B", L"Dazed Cat", L"Растерянный кот");
         if (skin.id == "builtin:5") return pickLang(lang, L"\u72F8\u82B1\u732B", L"Tabby Cat", L"Полосатый кот");
+        if (skin.id == "builtin:6") return pickLang(lang, L"\u59B9\u59B9", L"Meimei", L"Мэймэй");
+        if (skin.id == "builtin:7") return pickLang(lang, L"\u6728\u6728", L"Mumu", L"Муму");
+        if (skin.id == "builtin:8") return pickLang(lang, L"\u5F1F\u5F1F", L"Didi", L"Диди");
+        if (skin.id == "builtin:9") return pickLang(lang, L"\u6761\u6761", L"Tiaotiao", L"Тяотяо");
     }
     return utf8ToWide(skin.name);
 }
@@ -968,6 +967,7 @@ DWORD WINAPI updateCheckThreadProc(LPVOID param) {
 }
 
 bool startAsyncUpdateCheck(HWND notifyHwnd, bool manual, int delayMs = 0) {
+    if (!kSelfUpdateEnabled) return false;
     auto* params = new UpdateCheckThreadParams{ notifyHwnd, manual, delayMs };
     HANDLE hThread = CreateThread(nullptr, 0, updateCheckThreadProc, params, 0, nullptr);
     if (hThread) {
@@ -1080,6 +1080,7 @@ DWORD WINAPI updateDownloadThreadProc(LPVOID param) {
 }
 
 void startInAppUpdate(AppState& app) {
+    if (!kSelfUpdateEnabled) return;
     if (app.isUpdating || !app.menuOwnerHwnd) return;
     if (!kuro_update::isLowerHex64(app.availableUpdateSha256) || app.availableUpdateGithubPath.empty()) {
         // No GitHub-published checksum for this release: never install unverified bytes.
@@ -2642,24 +2643,28 @@ void rebuildCombosAndSync(AppState& app) {
     const int lang = app.settings.language;
     auto tr = [&](const wchar_t* zh, const wchar_t* eng, const wchar_t* ru) -> const wchar_t* { return pickLang(lang, zh, eng, ru); };
 
-    // Coat / Skin combo (6 built-in + imported)
+    // Coat / Skin combo (10 built-in + imported)
     HWND coatCb = GetDlgItem(hwnd, ID_COAT_COMBO);
     if (coatCb) {
         SendMessageW(coatCb, CB_RESETCONTENT, 0, 0);
-        const wchar_t* builtins[6] = {
+        const wchar_t* builtins[10] = {
             tr(L"\u7ECF\u5178\u5C0F\u9ED1\u732B", L"Classic Black Cat", L"Классический чёрный кот"),
             tr(L"\u6316\u7164\u66B9\u7F57\u732B", L"Siamese Cat", L"Сиамский кот"),
             tr(L"\u7F8E\u77ED\u94F6\u864E\u6591", L"Silver Tabby Shorthair", L"Серебристый табби с белым"),
             tr(L"\u6A58\u767D\u732B", L"Orange & White Cat", L"Рыже-белый кот"),
             tr(L"\u5446\u732B", L"Dazed Cat", L"Растерянный кот"),
-            tr(L"\u72F8\u82B1\u732B", L"Tabby Cat", L"Полосатый кот")
+            tr(L"\u72F8\u82B1\u732B", L"Tabby Cat", L"Полосатый кот"),
+            tr(L"\u59B9\u59B9", L"Meimei", L"Мэймэй"),
+            tr(L"\u6728\u6728", L"Mumu", L"Муму"),
+            tr(L"\u5F1F\u5F1F", L"Didi", L"Диди"),
+            tr(L"\u6761\u6761", L"Tiaotiao", L"Тяотяо")
         };
-        for (int i = 0; i < 6; ++i) SendMessageW(coatCb, CB_ADDSTRING, 0, (LPARAM)builtins[i]);
+        for (int i = 0; i < 10; ++i) SendMessageW(coatCb, CB_ADDSTRING, 0, (LPARAM)builtins[i]);
         int sel = (int)app.settings.coatTheme;
         for (size_t i = 0; i < app.skins.skins.size(); ++i) {
             SendMessageW(coatCb, CB_ADDSTRING, 0, (LPARAM)utf8ToWide(app.skins.displayName(app.skins.skins[i])).c_str());
             if (!app.settings.customSkin.empty() && app.skins.skins[i].id == app.settings.customSkin) {
-                sel = 6 + (int)i;
+                sel = 10 + (int)i;
             }
         }
         SendMessageW(coatCb, CB_SETCURSEL, (WPARAM)sel, 0);
@@ -2701,16 +2706,17 @@ void rebuildCombosAndSync(AppState& app) {
     HWND eyeCb = GetDlgItem(hwnd, ID_EYE_COMBO);
     if (eyeCb) {
         SendMessageW(eyeCb, CB_RESETCONTENT, 0, 0);
-        const wchar_t* eyes[7] = {
+        const wchar_t* eyes[8] = {
             tr(L"\u8367\u5149\u9EC4\u7EFF", L"Neon Chartreuse", L"Неоновый шартрёз"),
             tr(L"\u66B9\u7F57\u5B9D\u77F3\u84DD", L"Siamese Ice Blue", L"Сиамский ледяной голубой"),
             tr(L"\u7425\u73C0\u91D1\u77B3", L"Warm Amber", L"Тёплый янтарь"),
             tr(L"\u51B0\u6676\u6D45\u84DD", L"Ice Cyan", L"Ледяной циан"),
             tr(L"\u67D4\u548C\u7425\u73C0", L"Soft Amber", L"Мягкий янтарь"),
             tr(L"\u6DE1\u91D1\u9752\u7EFF", L"Golden Hazel", L"Золотисто-ореховый"),
-            tr(L"\u6A44\u6984\u91D1", L"Olive Gold", L"Оливково-золотой")
+            tr(L"\u6A44\u6984\u91D1", L"Olive Gold", L"Оливково-золотой"),
+            tr(L"\u6DF1\u7425\u73C0", L"Deep Amber", L"Тёмный янтарь")
         };
-        for (int i = 0; i < 7; ++i) SendMessageW(eyeCb, CB_ADDSTRING, 0, (LPARAM)eyes[i]);
+        for (int i = 0; i < 8; ++i) SendMessageW(eyeCb, CB_ADDSTRING, 0, (LPARAM)eyes[i]);
         SendMessageW(eyeCb, CB_SETCURSEL, (WPARAM)(int)app.settings.eyeTheme, 0);
     }
 
@@ -3165,7 +3171,7 @@ LRESULT CALLBACK settingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                 }
                 if (id == ID_COAT_COMBO) {
                     app->settings.overrideSkinIris = false;
-                    if (sel < 6) {
+                    if (sel < 10) {
                         app->settings.customSkin.clear();
                         app->settings.coatTheme = (CatCoatTheme)sel;
                         switch (app->settings.coatTheme) {
@@ -3175,14 +3181,18 @@ LRESULT CALLBACK settingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                             case CatCoatTheme::OrangeWhite:  app->settings.eyeTheme = EyeColorTheme::WarmAmber; break;
                             case CatCoatTheme::Dazed:        app->settings.eyeTheme = EyeColorTheme::SoftAmber; break;
                             case CatCoatTheme::Tabby:        app->settings.eyeTheme = EyeColorTheme::OliveGold; break;
+                            case CatCoatTheme::Meimei:       app->settings.eyeTheme = EyeColorTheme::SoftAmber; break;
+                            case CatCoatTheme::Mumu:         app->settings.eyeTheme = EyeColorTheme::WarmAmber; break;
+                            case CatCoatTheme::Didi:         app->settings.eyeTheme = EyeColorTheme::ReferenceHazel; break;
+                            case CatCoatTheme::Tiaotiao:     app->settings.eyeTheme = EyeColorTheme::DeepAmber; break;
                         }
-                    } else if ((size_t)(sel - 6) < app->skins.skins.size()) {
-                        app->settings.customSkin = app->skins.skins[sel - 6].id;
+                    } else if ((size_t)(sel - 10) < app->skins.skins.size()) {
+                        app->settings.customSkin = app->skins.skins[sel - 10].id;
                     }
                     app->settings.saveToRegistry();
                     refreshDressingRoom(*app);
                     refreshSettingsWindow(*app);
-                } else if (id == ID_EYE_COMBO && sel <= (int)EyeColorTheme::OliveGold) {
+                } else if (id == ID_EYE_COMBO && sel <= (int)EyeColorTheme::DeepAmber) {
                     app->settings.overrideSkinIris = true;
                     app->settings.eyeTheme = (EyeColorTheme)sel;
                     app->settings.saveToRegistry();
@@ -4143,6 +4153,10 @@ void showContextMenu(AppState& app, POINT screenPt) {
     AppendMenuW(coatMenu, MF_STRING | coatCheck(CatCoatTheme::OrangeWhite), CMD_COAT_ORANGE_WHITE, tr(L"\u6A58\u767D\u732B", L"Orange & White Cat", L"Рыже-белый кот"));
     AppendMenuW(coatMenu, MF_STRING | coatCheck(CatCoatTheme::Dazed), CMD_COAT_DAZED, tr(L"\u5446\u732B", L"Dazed Cat", L"Растерянный кот"));
     AppendMenuW(coatMenu, MF_STRING | coatCheck(CatCoatTheme::Tabby), CMD_COAT_TABBY, tr(L"\u72F8\u82B1\u732B", L"Tabby Cat", L"Полосатый кот"));
+    AppendMenuW(coatMenu, MF_STRING | coatCheck(CatCoatTheme::Meimei), CMD_COAT_MEIMEI, tr(L"\u59B9\u59B9", L"Meimei", L"Мэймэй"));
+    AppendMenuW(coatMenu, MF_STRING | coatCheck(CatCoatTheme::Mumu), CMD_COAT_MUMU, tr(L"\u6728\u6728", L"Mumu", L"Муму"));
+    AppendMenuW(coatMenu, MF_STRING | coatCheck(CatCoatTheme::Didi), CMD_COAT_DIDI, tr(L"\u5F1F\u5F1F", L"Didi", L"Диди"));
+    AppendMenuW(coatMenu, MF_STRING | coatCheck(CatCoatTheme::Tiaotiao), CMD_COAT_TIAOTIAO, tr(L"\u6761\u6761", L"Tiaotiao", L"Тяотяо"));
     size_t listed = std::min<size_t>(app.skins.skins.size(), CMD_SKIN_RANGE);
     if (listed) AppendMenuW(coatMenu, MF_SEPARATOR, 0, nullptr);
     for (size_t i = 0; i < listed; ++i) {
@@ -4205,15 +4219,15 @@ void showContextMenu(AppState& app, POINT screenPt) {
         std::wstring clTxt = std::wstring(tr(L"\u2728 \u66F4\u65B0\u65E5\u5FD7 (v", L"\u2728 What's New (v", L"\u2728 Что нового (v")) + APP_VERSION + L")";
         AppendMenuW(menu, MF_STRING, CMD_OPEN_CHANGELOG, clTxt.c_str());
     }
-    if (!app.availableUpdateVersion.empty()) {
+    if (kSelfUpdateEnabled && !app.availableUpdateVersion.empty()) {
         std::wstring upTxt = app.isUpdating
             ? (std::wstring(tr(L"\u23F3 \u6B63\u5728\u4E0B\u8F7D\u66F4\u65B0 ", L"\u23F3 Downloading update ", L"\u23F3 Загрузка обновления ")) + app.availableUpdateVersion + L"...")
             : (std::wstring(tr(L"\U0001F195 \u53D1\u73B0\u65B0\u7248\u672C ", L"\U0001F195 Update Available ", L"\U0001F195 Доступно обновление ")) + app.availableUpdateVersion);
         AppendMenuW(menu, MF_STRING | (app.isUpdating ? MF_GRAYED : 0), CMD_OPEN_UPDATE, upTxt.c_str());
-    } else if (app.isManualUpdateCheck) {
+    } else if (kSelfUpdateEnabled && app.isManualUpdateCheck) {
         AppendMenuW(menu, MF_STRING | MF_GRAYED, CMD_CHECK_UPDATE,
             tr(L"\u23F3 \u6B63\u5728\u68C0\u67E5\u66F4\u65B0...", L"\u23F3 Checking for Updates...", L"\u23F3 Проверка обновлений..."));
-    } else {
+    } else if (kSelfUpdateEnabled) {
         std::wstring chkTxt = std::wstring(tr(L"\u68C0\u67E5\u66F4\u65B0 (\u5F53\u524D v", L"Check for Updates (v", L"Проверить обновления (v")) + APP_VERSION + L")";
         AppendMenuW(menu, MF_STRING, CMD_CHECK_UPDATE, chkTxt.c_str());
     }
@@ -4414,6 +4428,35 @@ void showContextMenu(AppState& app, POINT screenPt) {
         case CMD_EYE_SOFT_AMBER: app.settings.overrideSkinIris = true; app.settings.eyeTheme = EyeColorTheme::SoftAmber; app.settings.saveToRegistry(); break;
         case CMD_EYE_REFERENCE_HAZEL: app.settings.overrideSkinIris = true; app.settings.eyeTheme = EyeColorTheme::ReferenceHazel; app.settings.saveToRegistry(); break;
         case CMD_EYE_OLIVE_GOLD: app.settings.overrideSkinIris = true; app.settings.eyeTheme = EyeColorTheme::OliveGold; app.settings.saveToRegistry(); break;
+        case CMD_EYE_DEEP_AMBER: app.settings.overrideSkinIris = true; app.settings.eyeTheme = EyeColorTheme::DeepAmber; app.settings.saveToRegistry(); break;
+        case CMD_COAT_MEIMEI:
+            app.settings.customSkin.clear();
+            app.settings.overrideSkinIris = false;
+            app.settings.coatTheme = CatCoatTheme::Meimei;
+            app.settings.eyeTheme = EyeColorTheme::SoftAmber;
+            app.settings.saveToRegistry();
+            break;
+        case CMD_COAT_MUMU:
+            app.settings.customSkin.clear();
+            app.settings.overrideSkinIris = false;
+            app.settings.coatTheme = CatCoatTheme::Mumu;
+            app.settings.eyeTheme = EyeColorTheme::WarmAmber;
+            app.settings.saveToRegistry();
+            break;
+        case CMD_COAT_DIDI:
+            app.settings.customSkin.clear();
+            app.settings.overrideSkinIris = false;
+            app.settings.coatTheme = CatCoatTheme::Didi;
+            app.settings.eyeTheme = EyeColorTheme::ReferenceHazel;
+            app.settings.saveToRegistry();
+            break;
+        case CMD_COAT_TIAOTIAO:
+            app.settings.customSkin.clear();
+            app.settings.overrideSkinIris = false;
+            app.settings.coatTheme = CatCoatTheme::Tiaotiao;
+            app.settings.eyeTheme = EyeColorTheme::DeepAmber;
+            app.settings.saveToRegistry();
+            break;
         case CMD_KB_MILK:
             app.settings.customKeyboard.clear();
             app.settings.keyboardTheme = KeyboardTheme::ClassicMilk;

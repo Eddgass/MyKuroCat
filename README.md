@@ -54,6 +54,8 @@ KuroCat is a black cat that sits on your desktop in front of a tiny keyboard and
 - **Windows** — `Raw Input API (RIDEV_INPUTSINK)` hardware scan codes, so keystrokes and mouse micro-movements still register inside DirectX / Vulkan games.
 - **Linux & UOS / Kylin** — dual-layer `XInput2` + kernel `evdev`. **Works without `sudo` on UOS / Deepin / Ubuntu X11**; on Wayland, add your user to the `input` group.
 
+---
+
 ## What it does
 
 - **2.5D head tracking** — head, ears, eyes and whiskers turn toward your cursor with spherical perspective. Keyboard and mouse face the cat, matching a left-hand-keyboard / right-hand-mouse posture.
@@ -64,7 +66,8 @@ KuroCat is a black cat that sits on your desktop in front of a tiny keyboard and
 - **Click-through** — transparent areas pass clicks through; **Full Click-Through** for competitive gaming, plus Launch at Login.
 - **Skins & stats** — built-in Classic Black, Siamese, American Shorthair, Orange & White and Brown Mackerel Tabby, plus community `.kurocat` skins and `.kurokb` keyboards. 3 keyboard themes, 6+ eye colors, 5 sizes, a daily keystroke counter and live KPM.
 - **Three UI languages** — 简体中文 / English / Русский, in **Settings → Language** on every platform.
-- **Verified updates** — the in-app updater installs a release only when its SHA-256 matches the digest GitHub publishes for it (the China mirror is just a faster download source).
+- **Fork update policy** — this fork disables in-app update checks and downloads; upstream's SHA-256-verified updater remains in the source but is not started.
+- **Personal Windows cats** — Meimei (silver tabby), Mumu (blue shorthair), Didi (tall Maine Coon mix), and Tiaotiao (slender tabby) are built-in coat choices in this fork, with their reference photos in `pic/`.
 
 <details>
 <summary><b>Built-in skins — 6-state previews</b></summary>
@@ -128,6 +131,13 @@ build.bat
 cmake -B build && cmake --build build --config Release
 ```
 
+**Cross-compile the Windows version on Linux / macOS (MinGW-w64):**
+```bash
+sudo apt install g++-mingw-w64-x86-64   # Debian / Ubuntu
+cd windows
+./build-cross.sh                        # Builds windows/KuroCat.exe with embedded DPI manifest
+```
+On a shared folder (e.g. VMware `/mnt/hgfs/...`), the resulting executable is immediately visible on the Windows host. Use `build.bat` or CI when an MSVC build is needed.
 </details>
 
 ### Linux & UOS / Kylin (x86_64 & ARM64)
@@ -189,6 +199,7 @@ KuroCat/
 ├── Resources/                  # macOS Info.plist & AppIcon.icns
 ├── build.sh                    # macOS universal build script
 ├── windows/                    # Windows native C++17 (Win32 + GDI+ + Raw Input)
+│   └── build-cross.sh          # MinGW-w64 cross-build script for Linux / macOS
 ├── linux/                      # Linux & UOS native C++17 (GTK3 + Cairo + XInput2 + evdev)
 ├── shared/                     # Shared code: skin format, update verification, UI language
 ├── mcp/                        # Zero-dependency Node.js MCP Server
@@ -202,7 +213,7 @@ KuroCat/
 
 ## Privacy & Code Signing
 
-- **Privacy**: All keyboard and mouse signals are processed **strictly in local memory in real time**—no keystrokes are ever logged or saved. Aside from checking for updates, KuroCat makes zero network requests.
+- **Privacy**: All keyboard and mouse signals are processed **strictly in local memory in real time**—no keystrokes are logged or saved. This fork disables desktop self-update checks and downloads, so the desktop app makes no automatic network requests.
 - **Code Signing Policy**: Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
   - **Committers & Reviewers**: Project maintainers of `chanke17/KuroCat` (reproducibly built via GitHub Actions).
   - **Approvers**: Repository owner (`chanke17`).

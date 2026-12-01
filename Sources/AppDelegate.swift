@@ -702,7 +702,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         changelogItem.target = self
         menu.addItem(changelogItem)
 
-        if let ver = availableUpdateVersion {
+        if AppDelegate.selfUpdateEnabled, let ver = availableUpdateVersion {
             let title = isUpdating
                 ? tr("⏳ 正在下载更新 \(ver)...", "⏳ Downloading update \(ver)...", "⏳ Загрузка обновления \(ver)...")
                 : tr("🆕 发现新版本 \(ver) — 点击自动更新", "🆕 Update Available \(ver) — Click to Update", "🆕 Доступно обновление \(ver) — нажмите, чтобы обновить")
@@ -710,7 +710,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             updateItem.target = self
             updateItem.isEnabled = !isUpdating
             menu.addItem(updateItem)
-        } else {
+        } else if AppDelegate.selfUpdateEnabled {
             let checkTitle = isCheckingUpdates
                 ? tr("⏳ 正在检查更新...", "⏳ Checking for Updates...", "⏳ Проверка обновлений...")
                 : tr("检查更新 (v\(currentAppVersion))", "Check for Updates (v\(currentAppVersion))", "Проверить обновления (v\(currentAppVersion))")
@@ -1701,6 +1701,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private static let macAssetName = "KuroCat-macOS-universal.zip"
     private static let maxUpdateDownloadBytes = 256 * 1024 * 1024
 
+    // Self-update is switched off in this fork: upstream code is merged by hand into the local repo,
+    // so the app never contacts the update hosts.
+    private static let selfUpdateEnabled = false
 
     @objc private func manualCheckForUpdates() {
         checkForUpdates(manual: true)
@@ -1885,6 +1888,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func checkForUpdates(manual: Bool) {
+        guard AppDelegate.selfUpdateEnabled else { return }
         if isCheckingUpdates {
             if manual { pendingManualUpdateCheck = true }
             return
@@ -2069,6 +2073,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func performInAppUpdate() {
+        guard AppDelegate.selfUpdateEnabled else { return }
         guard !isUpdating else { return }
         guard let expectedSHA = availableAssetSHA256, Self.isLowerHex64(expectedSHA),
               let githubURL = availableAssetGitHubURL else {

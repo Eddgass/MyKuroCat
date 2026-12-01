@@ -21,13 +21,21 @@
 #include "../../shared/KeyboardSkinSpec.hpp"
 #include "../../shared/BeagleAtlas.hpp"
 
+// Vertical torso stretch used by the tall/slim personal cats (Didi the Maine Coon mix, Tiaotiao the Li Hua).
+inline float skinBodyHeight(const SkinSpec& skin) {
+    if (!skin.builtIn) return 1.0f;
+    if (skin.id == "builtin:8") return 1.42f;  // 弟弟
+    if (skin.id == "builtin:9") return 1.34f;  // 条条
+    return 1.0f;
+}
+
 enum class CatHitZone {
     None,
     Head,
     Body
 };
 
-// The six built-in coats expressed as SkinSpecs, using the exact 8-bit colours the GDI+ renderer always
+// The built-in coats expressed as SkinSpecs, using the exact 8-bit colours the GDI+ renderer always
 // used, so built-ins render exactly as before. (skins/*.kurocat are the portable templates of these coats.)
 inline const SkinSpec& builtInSkin(CatCoatTheme coat) {
     static const std::vector<SkinSpec> skins = [] {
@@ -44,7 +52,7 @@ inline const SkinSpec& builtInSkin(CatCoatTheme coat) {
             }
             return rings;
         };
-        std::vector<SkinSpec> v(6);
+        std::vector<SkinSpec> v(10);
         SkinSpec& k = v[0];
         k.id = "builtin:0"; k.name = "经典小黑猫"; k.builtIn = true;
         k.palette.body = k.palette.legs = k.palette.paws = k.palette.earOuter = k.palette.tail = black;
@@ -103,10 +111,114 @@ inline const SkinSpec& builtInSkin(CatCoatTheme coat) {
         t.palette.tail = c8(163, 143, 117);
         t.palette.whiskers = c8(104, 85, 65, 174); t.palette.crease = c8(104, 85, 65, 255);
 
+        // Re-coloured 美短 artwork (white bib + tabby strokes) and tail bands for the personal cats.
+        auto coatMarksWith = [&](unsigned bibRgb, unsigned stripeRgb, float stripeScale, double haloAlpha = 0.0) {
+            std::vector<SkinMark> out;
+            for (const CoatMark& m : shorthairMarks()) {
+                SkinMark s;
+                s.space = m.skull ? SkinSpace::Skull : (m.head ? SkinSpace::Head : SkinSpace::Body);
+                s.stroke = m.width != 0;
+                unsigned rgbv = m.rgb == 0xF2EEE4 ? bibRgb : (m.rgb == 0x363536 ? stripeRgb : m.rgb);
+                s.width = m.width != 0 ? m.width * stripeScale : 0.0f;
+                s.color = SkinColor::hex(rgbv, m.alpha);
+                s.clipToBib = m.clipToBib;
+                for (const CoatPoint& p : m.points) s.points.push_back({p.x, p.y});
+                if (haloAlpha > 0.0 && s.stroke) {
+                    SkinMark halo = s;
+                    halo.width = s.width * 1.8f;
+                    halo.color = SkinColor::hex(stripeRgb, haloAlpha);
+                    out.push_back(halo);
+                }
+                out.push_back(std::move(s));
+            }
+            return out;
+        };
+        auto tailBandsWith = [&](unsigned rgbv, double alpha, float width, float half) {
+            std::vector<SkinMark> rings;
+            for (float x : {38.0f, 58.0f, 78.0f}) {
+                SkinMark m;
+                m.space = SkinSpace::Tail; m.stroke = true; m.width = width; m.color = SkinColor::hex(rgbv, alpha);
+                m.points = {{x, half}, {x, -half}};
+                rings.push_back(m);
+            }
+            return rings;
+        };
+
+        SkinSpec& me = v[6];
+        me.id = "builtin:6"; me.name = "妹妹"; me.builtIn = true;
+        me.palette.body = c8(0xAE, 0xB4, 0xB5);
+        me.palette.legs = c8(0xF8, 0xF7, 0xF2);
+        me.palette.paws = c8(0xF8, 0xF7, 0xF2);
+        me.palette.earOuter = c8(0xAE, 0xB4, 0xB5);
+        me.palette.tail = c8(0xAE, 0xB4, 0xB5);
+        me.palette.earInner = c8(0xB9, 0x7E, 0x79, 205);
+        me.palette.nose = c8(0xD8, 0x8F, 0x91);
+        me.palette.mouth = c8(0x78, 0x61, 0x5F, 205);
+        me.palette.whiskers = c8(0xF2, 0xF0, 0xEA, 210);
+        me.palette.crease = c8(0x64, 0x6B, 0x6D, 153);
+        me.palette.stripes = c8(0x50, 0x57, 0x59);
+        me.headSurface = SkinHeadSurface::Plane;
+        me.shape.bodyWidth = 1.28f; me.shape.headScale = 1.12f;
+        me.marks = coatMarksWith(0xF8F7F2, 0x505759, 1.0);
+        for (auto& m : tailBandsWith(0x646B6D, 0.5, 3.5f, 8.0f)) me.marks.push_back(m);
+
+        SkinSpec& mu = v[7];
+        mu.id = "builtin:7"; mu.name = "木木"; mu.builtIn = true;
+        mu.palette.body = c8(0x8C, 0x93, 0x9B);
+        mu.palette.legs = c8(0x8C, 0x93, 0x9B);
+        mu.palette.paws = c8(0x8C, 0x93, 0x9B);
+        mu.palette.earOuter = c8(0x8C, 0x93, 0x9B);
+        mu.palette.tail = c8(0x8C, 0x93, 0x9B);
+        mu.palette.earInner = c8(0x9E, 0x8E, 0x92, 185);
+        mu.palette.nose = c8(0x9C, 0x8B, 0x8F);
+        mu.palette.mouth = c8(0x4E, 0x54, 0x5B, 205);
+        mu.palette.whiskers = c8(0xE0, 0xE6, 0xEB, 174);
+        mu.palette.crease = c8(0x55, 0x5C, 0x64, 199);
+        mu.headSurface = SkinHeadSurface::Plane;
+        mu.shape.bodyWidth = 1.22f; mu.shape.headScale = 1.16f; mu.shape.tailThickness = 1.18f;
+
+        SkinSpec& di = v[8];
+        di.id = "builtin:8"; di.name = "弟弟"; di.builtIn = true;
+        di.palette.body = c8(0xB2, 0xB6, 0xB1);
+        di.palette.legs = c8(0xB2, 0xB6, 0xB1);
+        di.palette.paws = c8(0xB2, 0xB6, 0xB1);
+        di.palette.earOuter = c8(0xB2, 0xB6, 0xB1);
+        di.palette.tail = c8(0xB2, 0xB6, 0xB1);
+        di.palette.earInner = c8(0x8E, 0x7F, 0x7C, 190);
+        di.palette.nose = c8(0xC7, 0x9A, 0x96);
+        di.palette.mouth = c8(0x3F, 0x43, 0x47, 205);
+        di.palette.whiskers = c8(0xED, 0xEF, 0xEC, 205);
+        di.palette.crease = c8(0x33, 0x37, 0x3A, 191);
+        di.palette.stripes = c8(0x2F, 0x33, 0x36);
+        di.headSurface = SkinHeadSurface::Plane;
+        di.shape.bodyWidth = 1.04f; di.shape.headScale = 1.18f;
+        di.shape.earSize = 1.22f; di.shape.earPointiness = 1.12f; di.shape.tailThickness = 1.45f;
+        di.marks = coatMarksWith(0xC9CCC5, 0x2F3336, 1.7);
+        for (auto& m : tailBandsWith(0x2F3336, 0.765, 6.2f, 9.5f)) di.marks.push_back(m);
+
+        SkinSpec& ti = v[9];
+        ti.id = "builtin:9"; ti.name = "条条"; ti.builtIn = true;
+        ti.palette.body = c8(0xA8, 0x9B, 0x84);
+        ti.palette.legs = c8(0xA8, 0x9B, 0x84);
+        ti.palette.paws = c8(0xA8, 0x9B, 0x84);
+        ti.palette.earOuter = c8(0xA8, 0x9B, 0x84);
+        ti.palette.tail = c8(0xA8, 0x9B, 0x84);
+        ti.palette.earInner = c8(0xB4, 0x8F, 0x8B, 190);
+        ti.palette.nose = c8(0xBE, 0x8C, 0x86);
+        ti.palette.mouth = c8(0x4A, 0x40, 0x38, 205);
+        ti.palette.whiskers = c8(0xED, 0xE9, 0xE0, 195);
+        ti.palette.crease = c8(0x3B, 0x34, 0x2B, 199);
+        ti.palette.stripes = c8(0x3B, 0x34, 0x2B);
+        ti.headSurface = SkinHeadSurface::Plane;
+        ti.shape.bodyWidth = 0.86f; ti.shape.headScale = 0.94f;
+        ti.shape.earSize = 1.28f; ti.shape.earPointiness = 1.2f; ti.shape.tailThickness = 0.82f;
+        ti.marks = coatMarksWith(0xC9C0AE, 0x3B342B, 1.45, 0.29);
+        for (auto& m : tailBandsWith(0x3B342B, 0.71, 3.0f, 8.0f)) ti.marks.push_back(m);
+
         for (SkinSpec& b : v) b.idleLegsTinted = false;
         return v;
     }();
-    int i = std::clamp((int)coat, 0, static_cast<int>(CatCoatTheme::Tabby));
+    int i = std::clamp((int)coat, 0, static_cast<int>(CatCoatTheme::Tiaotiao));
     return skins[(size_t)i];
 }
 
@@ -231,7 +343,7 @@ public:
         float scruff = std::clamp(physics.scruffDrag.value, 0.0f, 1.0f);
         return {
             CatPhysics::SeatAnchor.x + physics.bodyShiftX.value + physics.bodyTilt.value * 36.0f + physics.headYaw.value * kurorig::HeadShiftPerYaw,
-            126.0f + buildOf(skin).headLift + physics.headOffsetY.value + physics.headPitch.value * 4.8f + breath * 1.1f - scruff * 22.0f
+            126.0f + skinHeadLift(skin) + physics.headOffsetY.value + physics.headPitch.value * 4.8f + breath * 1.1f - scruff * 22.0f
         };
     }
 
@@ -269,7 +381,7 @@ public:
         float cx = CatPhysics::SeatAnchor.x + physics.bodyShiftX.value;
         float breath = std::sin(physics.time * 2.1f) * 1.6f;
         Pt headCenter = { cx + physics.bodyTilt.value * 36.0f + physics.headYaw.value * kurorig::HeadShiftPerYaw,
-                          126.0f + buildOf(skin).headLift + physics.headOffsetY.value + physics.headPitch.value * 4.8f + breath * 1.1f };
+                          126.0f + skinHeadLift(skin) + physics.headOffsetY.value + physics.headPitch.value * 4.8f + breath * 1.1f };
 
         // Petting zones follow the reshaped head (size + cheeks) and body (width), plus Dazed Cat hood proportions.
         bool dazed = isDazed(skin);
@@ -453,7 +565,7 @@ public:
 
         Pt headCenter = {
             seatX + physics.bodyTilt.value * 36.0f + physics.headYaw.value * kurorig::HeadShiftPerYaw - lieS * 4.0f,
-            126.0f + buildOf(skin).headLift + sharedSleepHead + physics.headOffsetY.value + physics.headPitch.value * 4.8f + breath * 1.1f - scruff * 22.0f + lieS * 60.0f
+            126.0f + skinHeadLift(skin) + sharedSleepHead + physics.headOffsetY.value + physics.headPitch.value * 4.8f + breath * 1.1f - scruff * 22.0f + lieS * 60.0f
         };
         const bool holdingGamepad = skin.supportsGamepad() && physics.holdsGamepad();
 
@@ -507,6 +619,9 @@ public:
 
         // 5. Unified C1-Continuous Silhouette (+ regions, colour-point mask, marks)
         drawUnifiedSilhouette(g, seatX, seatY, headCenter, breath, physics, skin);
+
+        // 5.5 Crochet neck ruff (条条's red-and-white collar)
+        drawNeckRuff(g, headCenter, physics, skin);
 
         // 6. Hind Foot (3rd simultaneous key easter egg!)
         if (holdingGamepad) {
@@ -953,6 +1068,13 @@ private:
     static bool isDazed(const SkinSpec& skin)        { return skin.renderStyle == SkinRenderStyle::Dazed || isBuiltInCoat(skin, "builtin:4"); }
     static bool isTabby(const SkinSpec& skin)        { return isBuiltInCoat(skin, "builtin:5"); }
     static bool isPatternedBuiltIn(const SkinSpec& skin) { return isShorthair(skin) || isOrangeWhite(skin); }
+    static bool isMeimei(const SkinSpec& skin)   { return isBuiltInCoat(skin, "builtin:6"); }
+    static bool isMumu(const SkinSpec& skin)     { return isBuiltInCoat(skin, "builtin:7"); }
+    static bool isDidi(const SkinSpec& skin)     { return isBuiltInCoat(skin, "builtin:8"); }
+    static bool isTiaotiao(const SkinSpec& skin) { return isBuiltInCoat(skin, "builtin:9"); }
+    static bool isPersonalPatterned(const SkinSpec& skin) { return isMeimei(skin) || isDidi(skin) || isTiaotiao(skin); }
+    // Taller Maine-Coon build: the head rides higher while the haunches stay on the floor.
+    static float skinHeadLift(const SkinSpec& skin) { return buildOf(skin).headLift + (isDidi(skin) ? 11.0f : 0.0f); }
     static bool isClassicBlackRim(const SkinSpec& skin) {
         return skin.id == "builtin:0" || (!skin.colorpoint() && !skin.palette.outline.set && !skin.idleLegsTinted && skin.marks.empty() && skin.regions.empty() && skin.palette.body.luminance() < 0.12);
     }
@@ -1025,6 +1147,16 @@ private:
     static Gdiplus::PointF bodyPoint(SkinPoint p, const SkinSpec& skin, float seatX, float seatY, const CatPhysics& physics) {
         kurorig::Vec2 q = kurorig::bodyPoint(p.x, p.y, skin.shape.bodyWidth, physics.bodySquash.value, physics.lieIntensity.value,
                                              physics.bodyTilt.value, seatX, seatY);
+        float bhh = skinBodyHeight(skin);
+        if (bhh != 1.0f) {
+            // Taller personal cats: stretch the torso's own local Y before the body rotation is applied.
+            float lie = std::clamp(physics.lieIntensity.value, 0.0f, 1.0f);
+            float lieS = lie * lie * (3.0f - 2.0f * lie);
+            float extra = p.y * physics.bodySquash.value * (1.0f - lieS * 0.42f) * (bhh - 1.0f);
+            float c = std::cos(physics.bodyTilt.value), s = std::sin(physics.bodyTilt.value);
+            q.x -= extra * s;
+            q.y += extra * c;
+        }
         return {q.x, q.y};
     }
     static Gdiplus::PointF coatMarkPoint(CoatPoint p, bool headSurface, bool skull, CatCoatTheme coat, float seatX, float seatY, Pt head, const CatPhysics& physics, bool whiteSurface = false) {
@@ -1281,6 +1413,7 @@ private:
             case EyeColorTheme::ReferenceHazel: return Gdiplus::Color(a, 218, 178, 87);
             case EyeColorTheme::OliveGold:      return Gdiplus::Color(a, 191, 179, 102);
             case EyeColorTheme::SoftAmber: return Gdiplus::Color(a, 217, 173, 85);
+            case EyeColorTheme::DeepAmber: return Gdiplus::Color(a, 196, 138, 48);
         }
         return Gdiplus::Color(a, 201, 242, 64);
     }
@@ -1294,6 +1427,7 @@ private:
             case EyeColorTheme::ReferenceHazel: return Gdiplus::Color(217, 218, 178, 87);
             case EyeColorTheme::OliveGold:      return Gdiplus::Color(217, 191, 179, 102);
             case EyeColorTheme::SoftAmber:      return Gdiplus::Color(217, 217, 173, 85);
+            case EyeColorTheme::DeepAmber:      return Gdiplus::Color(217, 196, 138, 48);
         }
         return Gdiplus::Color(217, 196, 242, 61);
     }
@@ -2130,6 +2264,7 @@ private:
             g.FillPath(&ib, &inner);
         }
 
+        if (isDidi(skin)) drawLynxEarTufts(g, sign, tip3D);
         if (skin.hasPartArt(space)) {
             // Ear space: (-50,0) inner base, (50,0) outer base, (0,-100) tip; mirrored per ear.
             Pt m = { (innerBase.x + outerBase.x) * 0.5f, (innerBase.y + outerBase.y) * 0.5f };
@@ -2187,6 +2322,126 @@ private:
         g.FillPath(&fabric, &ear);
     }
 
+    // MARK: - Personal cat extras (neck ruff, soft muzzle, lynx tufts, arm bands)
+
+    // 条条's crochet collar: red petals ringed with white lace, arcing around the neck and spilling past the body.
+    static void drawNeckRuff(Gdiplus::Graphics& g, Pt headCenter, const CatPhysics& physics, const SkinSpec& skin) {
+        if (!isTiaotiao(skin)) return;
+        using namespace Gdiplus;
+        GraphicsState st = g.Save();
+        g.TranslateTransform(headCenter.x, headCenter.y);
+        g.RotateTransform(physics.headTilt.value * RadToDeg);
+
+        float halfW = 52.0f * skin.shape.bodyWidth;
+        const int petals = 10;
+        const float baseY = 37.0f;
+        const float sag = 12.0f;
+
+        auto petalAt = [&](float u, float dy, float r, Color color) {
+            SolidBrush brush(color);
+            float cx = u * halfW;
+            float cy = baseY + sag * (1.0f - u * u) + dy;
+            g.FillEllipse(&brush, cx - r, cy - r, r * 2.0f, r * 2.0f);
+        };
+
+        for (int i = 0; i < petals; ++i) {
+            float u = -1.0f + 2.0f * (i + 0.5f) / petals;
+            petalAt(u, -5.4f, 5.9f, rgb(0xF4EEE4));
+            petalAt(u,  5.6f, 6.6f, rgb(0xF4EEE4));
+        }
+        for (int i = 0; i < petals; ++i) {
+            float u = -1.0f + 2.0f * (i + 0.5f) / petals;
+            petalAt(u, 0.0f, (i % 2 == 0) ? 8.2f : 7.4f, rgb(0xBF3A3F));
+        }
+        g.Restore(st);
+    }
+
+    // Soft lighter muzzle mask so the face reads on solid-coloured fur.
+    static void drawSoftMuzzlePatch(Gdiplus::Graphics& g, float yawRad, float pitchRad, const SkinSpec& skin) {
+        using namespace Gdiplus;
+        bool tiao = isTiaotiao(skin);
+        Pt muzzle = projectHead3D(0.0f, 13.0f, 26.5f, yawRad, pitchRad);
+        GraphicsPath muzzlePath;
+        muzzlePath.AddEllipse(muzzle.x - (tiao ? 23.0f : 17.0f), muzzle.y - (tiao ? 17.0f : 12.0f),
+                              tiao ? 46.0f : 34.0f, tiao ? 34.0f : 24.0f);
+        PathGradientBrush brush(&muzzlePath);
+        Color center = tiao ? rgb(0xEDE7D8, 235) : rgb(0xC4C9CD, 165);
+        brush.SetCenterColor(center);
+        Color edge[1] = { Color(0, center.GetR(), center.GetG(), center.GetB()) };
+        int edgeCount = 1;
+        brush.SetSurroundColors(edge, &edgeCount);
+        g.FillPath(&brush, &muzzlePath);
+    }
+
+    // Maine Coon lynx tips: a fan of fine dark hairs rising from the ear point.
+    static void drawLynxEarTufts(Gdiplus::Graphics& g, float sign, const Pt& tip3D) {
+        using namespace Gdiplus;
+        Pen tuft(rgb(0x2A2E31, 225), 1.25f);
+        tuft.SetStartCap(LineCapRound); tuft.SetEndCap(LineCapRound);
+        for (int i = 0; i < 5; ++i) {
+            float out = sign * (2.0f + i * 1.6f);
+            float up = 3.2f + i * 1.5f;
+            GraphicsPath tf;
+            addQuadBezier(tf, { tip3D.x + sign * (0.5f + i * 0.4f), tip3D.y + 1.5f },
+                              { tip3D.x + out * 1.15f, tip3D.y - up * 0.45f },
+                              { tip3D.x + out, tip3D.y - up });
+            g.DrawPath(&tuft, &tf);
+        }
+    }
+
+    struct PersonalBands {
+        Gdiplus::Color color;
+        float width, haloWidth;
+        Gdiplus::Color halo;
+    };
+    static PersonalBands personalBands(const SkinSpec& skin) {
+        if (isDidi(skin)) return { Gdiplus::Color(210, 0x2F, 0x33, 0x36), 3.5f, 0.0f, Gdiplus::Color(0, 0, 0, 0) };
+        return { Gdiplus::Color(215, 0x3B, 0x34, 0x2B), 3.4f, 6.2f, Gdiplus::Color(90, 0x3B, 0x34, 0x2B) };
+    }
+
+    // Tabby bands across a raised forearm, following the limb curve and clipped to it.
+    static void drawPersonalLimbBands(Gdiplus::Graphics& g, Gdiplus::GraphicsPath& limbPath, Pt start, Pt ctrl, Pt end,
+                                      float startW, float endW, const SkinSpec& skin) {
+        using namespace Gdiplus;
+        PersonalBands spec = personalBands(skin);
+        GraphicsState bs = g.Save();
+        g.SetClip(&limbPath, CombineModeIntersect);
+        for (float t : {0.36f, 0.54f, 0.72f}) {
+            Pt p = quadPoint(start, ctrl, end, t);
+            Pt tan = quadTangent(start, ctrl, end, t);
+            float len = std::max(0.001f, std::hypot(tan.x, tan.y));
+            float nx = -tan.y / len, ny = tan.x / len;
+            float half = (startW + (endW - startW) * t) * 0.62f;
+            if (spec.haloWidth > 0.0f) {
+                Pen halo(spec.halo, spec.haloWidth);
+                halo.SetStartCap(LineCapRound); halo.SetEndCap(LineCapRound);
+                g.DrawLine(&halo, p.x - nx * half, p.y - ny * half, p.x + nx * half, p.y + ny * half);
+            }
+            Pen band(spec.color, spec.width);
+            band.SetStartCap(LineCapRound); band.SetEndCap(LineCapRound);
+            g.DrawLine(&band, p.x - nx * half, p.y - ny * half, p.x + nx * half, p.y + ny * half);
+        }
+        g.Restore(bs);
+    }
+
+    static void drawPersonalLegBands(Gdiplus::Graphics& g, Pt top, Pt bottom, const SkinSpec& skin) {
+        using namespace Gdiplus;
+        PersonalBands spec = personalBands(skin);
+        for (float t : {0.34f, 0.54f, 0.74f}) {
+            float y = top.y + (bottom.y - top.y) * t;
+            float cx = top.x + (bottom.x - top.x) * t;
+            float half = 6.8f;
+            if (spec.haloWidth > 0.0f) {
+                Pen halo(spec.halo, spec.haloWidth * 0.9f);
+                halo.SetStartCap(LineCapRound); halo.SetEndCap(LineCapRound);
+                g.DrawLine(&halo, cx - half, y, cx + half, y);
+            }
+            Pen band(spec.color, spec.width);
+            band.SetStartCap(LineCapRound); band.SetEndCap(LineCapRound);
+            g.DrawLine(&band, cx - half, y, cx + half, y);
+        }
+    }
+
     // MARK: - Unified C1-Continuous Cat Silhouette (+ regions, colour-point mask, marks)
 
     static void drawUnifiedSilhouette(Gdiplus::Graphics& g, float seatX, float seatY, Pt headCenter, float breath, const CatPhysics& physics, const SkinSpec& skin, bool outlineOnly = false) {
@@ -2214,8 +2469,9 @@ private:
         float lieS = lie * lie * (3.0f - 2.0f * lie);
         float sy = physics.bodySquash.value * (1.0f - lieS * 0.42f);
         float sx = (1.0f + (1.0f - physics.bodySquash.value) * 0.55f) * (1.0f + lieS * 0.03f);
+        float bh = skinBodyHeight(skin);
         auto B = [&](float lx, float ly) -> PointF {
-            float rx = lx * bw * sx, ry = ly * sy;
+            float rx = lx * bw * sx, ry = ly * sy * bh;
             return PointF(seatX + rx * cB - ry * sB, seatY + rx * sB + ry * cB);
         };
 
@@ -2958,6 +3214,7 @@ private:
             return;
         }
 
+        if (isMumu(skin) || isTiaotiao(skin)) drawSoftMuzzlePatch(g, yawRad, pitchRad, skin);
         drawEye3D(g, true, yawRad, pitchRad, physics, eyeTheme, skin, scruffStartle, scruffWide, overrideSkinIris);
         drawEye3D(g, false, yawRad, pitchRad, physics, eyeTheme, skin, scruffStartle, scruffWide, overrideSkinIris);
         if (!skin.partTextureOptions.hideDefaultNose && skin.palette.nose.set) {
@@ -3456,21 +3713,35 @@ private:
 
     static void drawWhiskers3D(Gdiplus::Graphics& g, float yawRad, float pitchRad, const CatPhysics& physics, const SkinSpec& skin) {
         using namespace Gdiplus;
+        bool longWhiskers = isDidi(skin);      // long + drooping Maine Coon whiskers
+        bool tiaoWhiskers = isTiaotiao(skin);  // long, thick, past the cheeks
         float wiggle = std::sin(physics.time * 4.5f) * (std::max(physics.petHeadIntensity, physics.petBodyIntensity) * 1.2f);
-        Pen pen(col(skin.palette.whiskers), 1.35f);
+        Pen pen(col(skin.palette.whiskers), longWhiskers ? 1.55f : (tiaoWhiskers ? 1.6f : 1.35f));
         pen.SetStartCap(LineCapRound); pen.SetEndCap(LineCapRound); pen.SetLineJoin(LineJoinRound);
 
-        const float rows[3][3] = {
+        const float rowsNormal[3][3] = {
             { 10.5f, 36.5f, 8.8f + wiggle },
             { 14.2f, 37.8f, 14.2f + wiggle * 0.5f },
             { 18.0f, 35.5f, 19.6f - wiggle * 0.4f }
         };
+        const float rowsLong[3][3] = {
+            { 10.5f, 44.0f, 20.0f + wiggle },
+            { 14.2f, 46.0f, 26.0f + wiggle * 0.5f },
+            { 18.0f, 43.5f, 32.0f - wiggle * 0.4f }
+        };
+        const float rowsTiao[3][3] = {
+            { 10.5f, 46.0f, 14.0f + wiggle },
+            { 14.2f, 48.0f, 19.0f + wiggle * 0.5f },
+            { 18.0f, 45.5f, 23.5f - wiggle * 0.4f }
+        };
+        const float (*rows)[3] = longWhiskers ? rowsLong : (tiaoWhiskers ? rowsTiao : rowsNormal);
+        float ctrlDrop = longWhiskers ? 2.6f : (tiaoWhiskers ? 0.8f : -0.8f);
 
         for (float sign : {-1.0f, 1.0f}) {
             for (int i = 0; i < 3; ++i) {
                 Pt p0 = projectHead3D(sign * 24.0f, rows[i][0], 23.0f, yawRad, pitchRad);
                 Pt p2 = projectHead3D(sign * rows[i][1], rows[i][2], 14.0f, yawRad, pitchRad);
-                Pt ctrl = { (p0.x + p2.x) * 0.5f, (p0.y + p2.y) * 0.5f - 0.8f };
+                Pt ctrl = { (p0.x + p2.x) * 0.5f, (p0.y + p2.y) * 0.5f + ctrlDrop };
                 GraphicsPath wp;
                 addQuadBezier(wp, p0, ctrl, p2);
                 g.DrawPath(&pen, &wp);
@@ -3842,7 +4113,7 @@ private:
 
         const Build& bd = buildOf(skin);
         float bw = skin.shape.bodyWidth;
-        float headLift = bd.headLift;
+        float headLift = skinHeadLift(skin);
         float lie = std::clamp(physics.lieIntensity.value, 0.0f, 1.0f);
         float lieS = lie * lie * (3.0f - 2.0f * lie);
         float armSp = skin.shape.armSpacing;
@@ -3863,7 +4134,8 @@ private:
         auto shoulder = [&](float x) -> Pt {
             float sy=physics.bodySquash.value*(1.0f-lieS*0.42f), sx=(1+(1-physics.bodySquash.value)*0.55f)*(1.0f+lieS*0.03f);
             float c=std::cos(physics.bodyTilt.value), s=std::sin(physics.bodyTilt.value);
-            return {seatX+x*sx*c+shoulderDepth*sy*s, std::max(seatY+x*sx*s-shoulderDepth*sy*c, headBottom - std::max(0.0f, -armRY) * 0.6f)};
+            float torsoY = shoulderDepth * skinBodyHeight(skin);
+            return {seatX+x*sx*c+torsoY*sy*s, std::max(seatY+x*sx*s-torsoY*sy*c, headBottom - std::max(0.0f, -armRY) * 0.6f)};
         };
         Pt leftShoulder=shoulder(-shX), rightShoulder=shoulder(shX);
         // Align idle forearm root with typing shoulder(±shX) when awake; keep inward/downward tuck during sleep.
@@ -4013,6 +4285,8 @@ private:
         GraphicsPath p2;
         addQuadBezier(p2, { top.x - sign * 7.0f, top.y + 4.0f }, { top.x - sign * 6.5f, (top.y + bottom.y) * 0.5f }, { bottom.x - sign * 6.0f, bottom.y - 1.0f });
         g.DrawPath(&p, &p2);
+
+        if (isDidi(skin) || isTiaotiao(skin)) drawPersonalLegBands(g, top, bottom, skin);
     }
 
     static void drawDazedArm(Gdiplus::Graphics& g, Gdiplus::GraphicsPath& arm, const std::vector<Gdiplus::PointF>& left,
@@ -4288,6 +4562,10 @@ private:
             Pen op(colMul(lineCol, 0.72f), 1.25f);
             op.SetStartCap(LineCapRound); op.SetEndCap(LineCapRound); op.SetLineJoin(LineJoinRound);
             g.DrawLines(&op, outerEdge.data() + 3, (INT)outerEdge.size() - 4);
+        }
+
+        if (!isDazed(skin) && (isDidi(skin) || isTiaotiao(skin)) && !skin.colorpoint()) {
+            drawPersonalLimbBands(g, limbPath, start, ctrl, end, startW, endW, skin);
         }
 
         const auto& hiEdge = outlineOnLeft ? leftEdge : rightEdge;
