@@ -284,6 +284,10 @@ struct AppState {
     std::array<CatInstance, 3> additionalCats;
     int multiCatCount = 1;
     std::array<int, 5> inputOwners{{0, 0, 0, 0, 0}};
+    bool keyboardActivitySeen = false;
+    bool musicActivitySeen = false;
+    bool tabletWasConnected = false;
+    bool musicWasPlaying = false;
     std::array<bool, 4> multiCatInputActive{};
     std::array<double, 4> neighborGlanceUntil{};
     std::array<float, 4> neighborGlanceDirection{};
@@ -435,6 +439,7 @@ const SkinSpec& activeSkinFor(const AppState& app, int index);
 int sceneWidth(const AppState& app);
 int sceneHeight(const AppState& app);
 int multiCatStride(const AppState& app);
+void assignPeripheralToLeastLoaded(AppState& app, PeripheralIndex peripheral);
 
 AppState* g_app = nullptr;
 
@@ -1532,6 +1537,11 @@ void housekeeping(AppState& app) {
     const bool musicPlaying = app.settings.autoHeadphonesOnMusic
         ? app.audioSustainedPlaying.load(std::memory_order_relaxed)
         : false;
+    if (musicPlaying && !app.musicWasPlaying && !app.musicActivitySeen) {
+        assignPeripheralToLeastLoaded(app, PeripheralMusic);
+        app.musicActivitySeen = true;
+    }
+    app.musicWasPlaying = musicPlaying;
     bool musicChanged = false;
     for (int i = 0; i < app.multiCatCount; ++i) {
         CatPhysics& physics = physicsFor(app, i);
@@ -1901,17 +1911,101 @@ bool applyCatSkinId(CatSettings& settings, const std::string& id) {
 
 void assignPeripheralOwners(AppState& app, int count) {
     count = std::clamp(count, 1, 4);
+    const int previousGamepadOwner = app.inputOwners[PeripheralGamepad];
     const int activePeripherals[] = {
         PeripheralMouse, PeripheralTablet, PeripheralKeyboard, PeripheralMusic, PeripheralGamepad
     };
-    for (int i = 0; i < 5; ++i) {
-        int owner = i % count;
-        if (count > 1 && owner == app.inputOwners[PeripheralMouse] &&
-            (activePeripherals[i] == PeripheralKeyboard || activePeripherals[i] == PeripheralGamepad)) {
-            owner = (owner + 1) % count;
+    std::array<int, 4> assignedCount{};
+    app.inputOwners[PeripheralMouse] = 0;
+    assignedCount[0]++;
+
+    for (int i = 1; i < 5; ++i) {
+        const int peripheral = activePeripherals[i];
+        const bool avoidMouseCat = count > 1 &&
+            (peripheral == PeripheralKeyboard || peripheral == PeripheralGamepad);
+        int owner = -1;
+        for (int candidate = 0; candidate < count; ++candidate) {
+            if (avoidMouseCat && candidate == app.inputOwners[PeripheralMouse]) continue;
+            if (owner < 0 || assignedCount[candidate] < assignedCount[owner]) {
+                owner = candidate;
+            }
         }
-        app.inputOwners[activePeripherals[i]] = owner;
+        app.inputOwners[peripheral] = owner;
+        assignedCount[owner]++;
     }
+    if (previousGamepadOwner != app.inputOwners[PeripheralGamepad]) {
+        physicsFor(app, previousGamepadOwner).gamepad = {};
+    }
+    app.keyboardActivitySeen = false;
+    app.musicActivitySeen = false;
+    app.tabletWasConnected = false;
+    app.musicWasPlaying = false;
+}
+
+void assignPeripheralToLeastLoaded(AppState& app, PeripheralIndex peripheral) {
+    const int count = std::clamp(app.multiCatCount, 1, 4);
+    if (count < 2 || peripheral == PeripheralMouse) return;
+
+    std::array<int, 4> assignedCount{};
+    for (int i = 0; i < 5; ++i) {
+        if (i == peripheral) continue;
+        bool active = false;
+        switch (i) {
+            case PeripheralKeyboard:
+            case PeripheralMouse:
+                active = true;
+                break;
+            case PeripheralMusic:
+                active = app.settings.autoHeadphonesOnMusic &&
+                         app.audioSustainedPlaying.load(std::memory_order_relaxed);
+                break;
+            case PeripheralTablet:
+                active = app.input.isTabletConnected();
+                break;
+            case PeripheralGamepad:
+                active = !app.gamepadID.empty();
+                break;
+        }
+        if (!active) continue;
+        const int owner = app.inputOwners[i];
+        if (owner >= 0 && owner < count) assignedCount[owner]++;
+    }
+
+    bool anyGamepadSkin = false;
+    const bool avoidMouseCat = peripheral == PeripheralKeyboard ||
+                               (peripheral == PeripheralGamepad && count > 1);
+    if (peripheral == PeripheralGamepad) {
+        for (int i = 0; i < count; ++i) {
+            anyGamepadSkin = anyGamepadSkin || activeSkinFor(app, i).supportsGamepad();
+        }
+    }
+    auto eligible = [&](int candidate) {
+        return (!avoidMouseCat || candidate != app.inputOwners[PeripheralMouse]) &&
+               (peripheral != PeripheralGamepad || !anyGamepadSkin ||
+                activeSkinFor(app, candidate).supportsGamepad());
+    };
+
+    int leastCount = count + 1;
+    for (int candidate = 0; candidate < count; ++candidate) {
+        if (eligible(candidate)) leastCount = std::min(leastCount, assignedCount[candidate]);
+    }
+    const int currentOwner = app.inputOwners[peripheral];
+    if (currentOwner >= 0 && currentOwner < count && eligible(currentOwner) &&
+        assignedCount[currentOwner] == leastCount) {
+        return;
+    }
+
+    int newOwner = -1;
+    const int firstCandidate = currentOwner >= 0 && currentOwner < count
+        ? (currentOwner + 1) % count : 0;
+    for (int offset = 0; offset < count; ++offset) {
+        const int candidate = (firstCandidate + offset) % count;
+        if (eligible(candidate) && assignedCount[candidate] == leastCount) {
+            newOwner = candidate;
+            break;
+        }
+    }
+    if (newOwner >= 0) app.inputOwners[peripheral] = newOwner;
 }
 
 bool saveMultiCatConfig(const AppState& app) {
@@ -5182,8 +5276,8 @@ static void showGamepadPrompt(AppState& app,int recommendation) {
     ShowWindow(hwnd,SW_SHOWNOACTIVATE);
 }
 
-static void updateGamepad(AppState& app, CatPhysics& physics, double now, float dt, bool supportsGamepad) {
-    const auto device = app.gamepadInput.poll(now,app.settings.gamepad.mode != 4);
+static void updateGamepad(AppState& app, CatPhysics& physics, const kuropad::Device& device,
+                          float dt, bool supportsGamepad) {
     if (app.gamepadID != device.id) {
         dismissGamepadPrompt(app);
         app.gamepadID = device.id;
@@ -5250,10 +5344,29 @@ void tickAndRender(AppState& app) {
     int h = std::max(1, (int)(wr.bottom - wr.top));
 
     app.input.pollMouse(dt);
+    const bool tabletConnected = app.input.isTabletConnected();
+    if (tabletConnected && !app.tabletWasConnected) {
+        assignPeripheralToLeastLoaded(app, PeripheralTablet);
+    }
+    app.tabletWasConnected = tabletConnected;
+
+    const kuropad::Device gamepadDevice =
+        app.gamepadInput.poll(now, app.settings.gamepad.mode != 4);
+    const int previousGamepadOwner = app.inputOwners[PeripheralGamepad];
+    const bool gamepadConnected = !gamepadDevice.id.empty();
+    const bool newGamepad = gamepadConnected && app.gamepadID != gamepadDevice.id;
+    if (newGamepad) {
+        assignPeripheralToLeastLoaded(app, PeripheralGamepad);
+    }
+    const int gamepadOwner = app.inputOwners[PeripheralGamepad];
+    if (previousGamepadOwner != gamepadOwner && previousGamepadOwner >= 0 &&
+        previousGamepadOwner < app.multiCatCount) {
+        physicsFor(app, previousGamepadOwner).gamepad = {};
+    }
+
     const int keyboardOwner = app.inputOwners[PeripheralKeyboard];
     const int mouseOwner = app.inputOwners[PeripheralMouse];
     const int tabletOwner = app.inputOwners[PeripheralTablet];
-    const int gamepadOwner = app.inputOwners[PeripheralGamepad];
     const bool tabletInputActive = app.input.isTabletInUse();
     for (int i = 0; i < app.multiCatCount; ++i) {
         RECT cell = catCellRect(app, wr, i);
@@ -5319,7 +5432,7 @@ void tickAndRender(AppState& app) {
     }
 
     const SkinSpec& padSkin = activeSkinFor(app, gamepadOwner);
-    updateGamepad(app, physicsFor(app, gamepadOwner), now, dt, padSkin.supportsGamepad());
+    updateGamepad(app, physicsFor(app, gamepadOwner), gamepadDevice, dt, padSkin.supportsGamepad());
 
     for (int i = 0; i < app.multiCatCount; ++i) {
         CatPhysics& physics = physicsFor(app, i);
@@ -6529,6 +6642,10 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     }
 
     app.input.onKeyDown = [&](PhysicalKey k, UINT scanCode) {
+        if (!app.keyboardActivitySeen) {
+            assignPeripheralToLeastLoaded(app, PeripheralKeyboard);
+            app.keyboardActivitySeen = true;
+        }
         std::string today = CatSettings::todayDateString();
         if (today != app.statsDay) {
             app.statsDay = today;
