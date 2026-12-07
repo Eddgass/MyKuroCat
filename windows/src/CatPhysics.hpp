@@ -797,7 +797,8 @@ public:
     }
 
     void step(float rawDt, const RECT& windowRect, InputEngine& engine, const CatSettings& settings,
-              bool douniTyping = false, bool douniSkin = false, bool isClassicBuiltIn = false, bool beagleSkin = false) {
+              bool douniTyping = false, bool douniSkin = false, bool isClassicBuiltIn = false, bool beagleSkin = false,
+              Pt neighborLook = {0.0f, 0.0f}) {
         tiltMouseTowardPaw = settings.tiltMouseTowardPaw;
         mousePeripheralOffsetX = settings.mousePeripheralOffsetX;
         float dt = std::min(rawDt, 1.0f / 25.0f);
@@ -1374,6 +1375,11 @@ public:
             float kdx = std::clamp((lastTypedPoint_.x - eyeOrigin.x) / 95.0f, -0.85f, 0.85f);
             lookX = cursorNX * 0.72f + kdx * 0.28f;
             lookY = cursorNY * 0.72f + 0.25f;
+        }
+        if (std::hypot(neighborLook.x, neighborLook.y) > 0.001f &&
+            !holdsGamepad() && sleepiness <= 0.45f) {
+            lookX = neighborLook.x;
+            lookY = neighborLook.y;
         }
 
         float wantMusic = (isMusicPlaying && settings.autoHeadphonesOnMusic) ? 1.0f : 0.0f;

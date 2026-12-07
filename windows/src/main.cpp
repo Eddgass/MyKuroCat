@@ -284,6 +284,10 @@ struct AppState {
     std::array<CatInstance, 3> additionalCats;
     int multiCatCount = 1;
     std::array<int, 5> inputOwners{{0, 0, 0, 0, 0}};
+    std::array<bool, 4> multiCatInputActive{};
+    std::array<double, 4> neighborGlanceUntil{};
+    std::array<float, 4> neighborGlanceDirection{};
+    int neighborGlanceCatCount = 1;
     int draggedCatIndex = 0;
     WindowsGamepadInput gamepadInput;
     HWND gamepadPrompt = nullptr;
@@ -5284,6 +5288,36 @@ void tickAndRender(AppState& app) {
         }
     }
 
+    if (app.neighborGlanceCatCount != app.multiCatCount) {
+        app.multiCatInputActive.fill(false);
+        app.neighborGlanceUntil.fill(0.0);
+        app.neighborGlanceDirection.fill(0.0f);
+        app.neighborGlanceCatCount = app.multiCatCount;
+    }
+
+    std::array<bool, 4> catUsingPeripherals{};
+    for (int i = 0; i < app.multiCatCount; ++i) {
+        const InputEngine& input = app.routedInputs[i];
+        catUsingPeripherals[i] = !input.activeKeys.empty() ||
+            (input.lastKeyActivityTime > 0.0 && now - input.lastKeyActivityTime < 0.24) ||
+            input.leftMouseDown || input.rightMouseDown || input.otherMouseDown ||
+            (input.lastMouseMoveTime > 0.0 && now - input.lastMouseMoveTime < 0.18) ||
+            (input.lastMouseClickTime > 0.0 && now - input.lastMouseClickTime < 0.24);
+        const bool justStartedUsing = catUsingPeripherals[i] && !app.multiCatInputActive[i];
+        app.multiCatInputActive[i] = catUsingPeripherals[i];
+        if (justStartedUsing && app.multiCatCount > 1 && !app.isDragging &&
+            app.activeResizeCorner < 0 && !app.isRotating) {
+            if (i > 0) {
+                app.neighborGlanceUntil[i - 1] = now + 0.85;
+                app.neighborGlanceDirection[i - 1] = 1.0f;
+            }
+            if (i + 1 < app.multiCatCount) {
+                app.neighborGlanceUntil[i + 1] = now + 0.85;
+                app.neighborGlanceDirection[i + 1] = -1.0f;
+            }
+        }
+    }
+
     const SkinSpec& padSkin = activeSkinFor(app, gamepadOwner);
     updateGamepad(app, physicsFor(app, gamepadOwner), now, dt, padSkin.supportsGamepad());
 
@@ -5294,10 +5328,17 @@ void tickAndRender(AppState& app) {
         const bool classic = skin.id == "builtin:0" || skin.id == "builtin:1" ||
             skin.id == "builtin:2" || skin.id == "builtin:3";
         const RECT cell = catCellRect(app, wr, i);
+        Pt neighborLook = {};
+        if (app.multiCatCount > 1 && !catUsingPeripherals[i] &&
+            !app.isDragging && app.activeResizeCorner < 0 && !app.isRotating &&
+            physics.gamepad.keys == 0 && now < app.neighborGlanceUntil[i]) {
+            const float flip = settings.flipHorizontal ? -1.0f : 1.0f;
+            neighborLook = { app.neighborGlanceDirection[i] * flip * 0.42f, 0.10f };
+        }
         physics.step(dt, cell, app.routedInputs[i], settings,
                      skin.typingStyle == SkinTypingStyle::Douni,
                      skin.renderStyle == SkinRenderStyle::Douni,
-                     classic, skin.renderStyle == SkinRenderStyle::Beagle);
+                     classic, skin.renderStyle == SkinRenderStyle::Beagle, neighborLook);
         if (!physicsLooksSane(physics)) {
             const int pets = physics.totalPetSessions;
             physics = CatPhysics();
