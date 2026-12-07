@@ -487,7 +487,9 @@ public:
         }
 
         if (skin.renderStyle == SkinRenderStyle::Douni) {
-            drawDouniScene(g, physics, skin, kbSkin, settings.eyeTheme, settings.showsKeyboardMarquee(), settings.flipHorizontal);
+            drawDouniScene(g, physics, skin, kbSkin, settings.eyeTheme, settings.showsKeyboardMarquee(),
+                           settings.showKeyboardPeripheral, settings.showMousePeripheral,
+                           settings.showTabletPeripheral, settings.flipHorizontal);
             if (!physics.floatingKeycaps.empty()) {
                 drawFloatingKeycaps(g, physics, settings.flipHorizontal);
             }
@@ -503,7 +505,8 @@ public:
         if (scruff > 0.005f) {
             drawNativeScruffDragCat(g, physics, skin, settings.eyeTheme, kbSkin, settings.keyboardTheme,
                                     settings.showKeyLegends, settings.showsKeyboardMarquee(), settings.overrideSkinIris, scruff,
-                                    settings.flipHorizontal);
+                                    settings.showKeyboardPeripheral, settings.showMousePeripheral,
+                                    settings.showTabletPeripheral, settings.flipHorizontal);
             if (!physics.floatingKeycaps.empty()) {
                 drawFloatingKeycaps(g, physics, settings.flipHorizontal);
             }
@@ -518,14 +521,19 @@ public:
         const bool holdingGamepad = skin.supportsGamepad() && physics.holdsGamepad();
         if (!holdingGamepad) {
             if (physics.isTabletActive) {
-                drawTablet(g, physics, settings.keyboardTheme, settings.eyeTheme);
-                if (!physics.leftPawOnMouse || scruff > 0.25f || dizzy > 0.35f || lie > 0.45f) {
-                    drawParkedStylus(g, settings.keyboardTheme, settings.eyeTheme);
+                if (settings.showTabletPeripheral) {
+                    drawTablet(g, physics, settings.keyboardTheme, settings.eyeTheme);
+                    if (!physics.leftPawOnMouse || scruff > 0.25f || dizzy > 0.35f || lie > 0.45f) {
+                        drawParkedStylus(g, settings.keyboardTheme, settings.eyeTheme);
+                    }
                 }
-            } else {
+            } else if (settings.showMousePeripheral) {
                 drawMouse(g, physics, kbSkin);
             }
-            drawKeyboard(g, physics, kbSkin, settings.eyeTheme, settings.showKeyLegends, settings.showsKeyboardMarquee(), settings.flipHorizontal);
+            if (settings.showKeyboardPeripheral) {
+                drawKeyboard(g, physics, kbSkin, settings.eyeTheme, settings.showKeyLegends,
+                             settings.showsKeyboardMarquee(), settings.flipHorizontal);
+            }
         }
 
         const skinswap::Tracker& swap = physics.skinSwap;
@@ -1502,7 +1510,7 @@ private:
 
     static void drawMouse(Gdiplus::Graphics& g, const CatPhysics& physics, const KeyboardSkinSpec& kbSkin) {
         using namespace Gdiplus;
-        Pt center = { CatPhysics::MouseBaseCenter.x + physics.mouseOffset.point().x,
+        Pt center = { CatPhysics::MouseBaseCenter.x + physics.mousePeripheralOffsetX + physics.mouseOffset.point().x,
                       CatPhysics::MouseBaseCenter.y + physics.mouseOffset.point().y };
         float pressShift = std::max({physics.mousePressLeft.value, physics.mousePressRight.value, physics.mousePressMiddle.value}) * 1.6f;
 
@@ -4998,7 +5006,7 @@ private:
         bool isTablet = physics.isTabletActive;
 
         Pt mouseCenter = {
-            168.0f + physics.mouseOffset.point().x * 5.2f,
+            168.0f + physics.mousePeripheralOffsetX / deskV2Scale + physics.mouseOffset.point().x * 5.2f,
             286.0f + physics.mouseOffset.point().y * 4.5f
         };
         float mousePress = std::max(physics.mousePressLeft.value, std::max(physics.mousePressRight.value, physics.mousePressMiddle.value));
@@ -5012,15 +5020,17 @@ private:
                 GraphicsState gs = lg.Save();
                 lg.TranslateTransform(deskTx, deskTy + dropY);
                 lg.ScaleTransform(deskV2Scale, deskV2Scale);
-                if (isTablet) {
+                if (isTablet && settings.showTabletPeripheral) {
                     drawDouniComicTablet(lg, physics, kbDeckColor, kbBevelColor, kbKeyColor, kbAccentColor,
                                          glowBaseColor, eyePrimary(eyeTheme), ink, catLW, mouseBlend < 0.18f);
-                } else {
+                } else if (!isTablet && settings.showMousePeripheral) {
                     drawDouniComicMouse(lg, mouseCenter, physics.mousePressLeft.value, physics.mousePressRight.value,
                                         mouseBodyColor, kbBevelColor, mouseWheelColor, glowBaseColor, ink, catLW, physics.mousePressMiddle.value);
                 }
-                drawDouniV2Keyboard(lg, physics, kbDeckColor, kbBevelColor, kbKeyColor, kbAccentColor, glowBaseColor,
-                                    settings.showsKeyboardMarquee(), ink, kbLW, impY, impT);
+                if (settings.showKeyboardPeripheral) {
+                    drawDouniV2Keyboard(lg, physics, kbDeckColor, kbBevelColor, kbKeyColor, kbAccentColor, glowBaseColor,
+                                        settings.showsKeyboardMarquee(), ink, kbLW, impY, impT);
+                }
                 lg.Restore(gs);
             });
         };
@@ -5148,10 +5158,10 @@ private:
         g.TranslateTransform(deskTx, deskTy);
         g.ScaleTransform(deskV2Scale, deskV2Scale);
 
-        if (isTablet) {
+        if (isTablet && settings.showTabletPeripheral) {
             drawDouniComicTablet(g, physics, kbDeckColor, kbBevelColor, kbKeyColor, kbAccentColor,
                                  glowBaseColor, eyePrimary(eyeTheme), ink, catLW, mouseBlend < 0.18f);
-        } else {
+        } else if (!isTablet && settings.showMousePeripheral) {
             drawDouniComicMouse(g, mouseCenter, physics.mousePressLeft.value, physics.mousePressRight.value,
                                 mouseBodyColor, kbBevelColor, mouseWheelColor, glowBaseColor, ink, catLW, physics.mousePressMiddle.value);
         }
@@ -5164,8 +5174,10 @@ private:
             g.Restore(hs);
         }
 
-        drawDouniV2Keyboard(g, physics, kbDeckColor, kbBevelColor, kbKeyColor, kbAccentColor, glowBaseColor,
-                            settings.showsKeyboardMarquee(), ink, kbLW, impY, impT);
+        if (settings.showKeyboardPeripheral) {
+            drawDouniV2Keyboard(g, physics, kbDeckColor, kbBevelColor, kbKeyColor, kbAccentColor, glowBaseColor,
+                                settings.showsKeyboardMarquee(), ink, kbLW, impY, impT);
+        }
 
         Pt lTarget = { physics.douniLeftKeyTarget.point().x + impT * 10.0f, physics.douniLeftKeyTarget.point().y + impY * 8.5f };
         Pt leftToolTarget = isTablet
@@ -5182,7 +5194,7 @@ private:
         Pt lTip = mouseBlend > 0.01f ? lerpPt(lTypTip, lMouseTip, mouseBlend) : lTypTip;
         drawBeagleV2Paw(lSh, lTip);
 
-        if (isTablet && mouseBlend > 0.18f) {
+        if (isTablet && settings.showTabletPeripheral && mouseBlend > 0.18f) {
             float penAlpha = smoothstep(0.18f, 0.42f, mouseBlend);
             drawWithRectLayerAlpha(g, -40.0f, -40.0f, 440.0f, 440.0f, penAlpha, [&](Graphics& pg) {
                 GraphicsState ps = pg.Save();
@@ -5233,6 +5245,9 @@ private:
         const KeyboardSkinSpec& kbSkin,
         EyeColorTheme eyeTheme,
         bool marquee,
+        bool showKeyboard,
+        bool showMouse,
+        bool showTablet,
         bool flipped = false
     ) {
         using namespace Gdiplus;
@@ -5247,7 +5262,8 @@ private:
                 drawWithLayerAlpha(g, deskFade * (1.0f - loafS), [&](Graphics& lg) {
                     GraphicsState s = lg.Save();
                     lg.TranslateTransform(0.0f, scruffS * 28.0f);
-                    drawDouniV2InCanvas(lg, physics, skin, kbSkin, eyeTheme, marquee, 0.0f);
+                    drawDouniV2InCanvas(lg, physics, skin, kbSkin, eyeTheme, marquee,
+                                        showKeyboard, showMouse, showTablet, 0.0f);
                     lg.Restore(s);
                 });
             }
@@ -5269,7 +5285,8 @@ private:
 
         // Smooth Disney choreographed morph between Video 2 Desk Scene and Video 1 Mochi Loaf!
         if (loafS < 0.99f) {
-            drawDouniV2InCanvas(g, physics, skin, kbSkin, eyeTheme, marquee, loafS);
+            drawDouniV2InCanvas(g, physics, skin, kbSkin, eyeTheme, marquee,
+                                showKeyboard, showMouse, showTablet, loafS);
         }
 
         if (loafS > 0.01f) {
@@ -5356,6 +5373,9 @@ private:
         const KeyboardSkinSpec& kbSkin,
         EyeColorTheme eyeTheme,
         bool marquee,
+        bool showKeyboard,
+        bool showMouse,
+        bool showTablet,
         float loafMorph = 0.0f
     ) {
         using namespace Gdiplus;
@@ -5365,7 +5385,8 @@ private:
         float ty = 22.0f;
         g.TranslateTransform(tx, ty);
         g.ScaleTransform(scale, scale);
-        drawDouniV2InSpace(g, physics, skin, kbSkin, eyeTheme, marquee, true, nullptr, loafMorph);
+        drawDouniV2InSpace(g, physics, skin, kbSkin, eyeTheme, marquee,
+                           showKeyboard, showMouse, showTablet, nullptr, loafMorph);
         g.Restore(st);
     }
 
@@ -6315,7 +6336,9 @@ private:
         const KeyboardSkinSpec& kbSkin,
         EyeColorTheme eyeTheme,
         bool marquee,
-        bool showMouse = true,
+        bool showKeyboard,
+        bool showMouse,
+        bool showTablet,
         const V2PoseOverride* poseOverride = nullptr,
         float loafMorph = 0.0f
     ) {
@@ -6344,6 +6367,7 @@ private:
         float dizzy = poseOverride ? 0.0f : std::clamp(physics.dizzyIntensity.value, 0.0f, 1.0f);
         float anger = poseOverride ? 0.0f : std::clamp(physics.angerIntensity.value, 0.0f, 1.0f);
         bool isTablet = (!poseOverride) && physics.isTabletActive;
+        const bool showPointerPeripheral = isTablet ? showTablet : showMouse;
 
         // Disney 12-Principles Typing Secondary Action + Hunting Crouch + Dizzy Wobble + Furious Tremble
         float impY = std::clamp(physics.kbImpactY.value, -0.4f, 1.3f);
@@ -6386,7 +6410,7 @@ private:
 
         // Compute mouse / tablet nib position in V2Space
         Pt mouseCenter = {
-            168.0f + physics.mouseOffset.point().x * 5.2f,
+            168.0f + physics.mousePeripheralOffsetX / 0.405f + physics.mouseOffset.point().x * 5.2f,
             286.0f + physics.mouseOffset.point().y * 4.5f
         };
         float mousePress = std::max(physics.mousePressLeft.value, physics.mousePressRight.value);
@@ -6395,7 +6419,7 @@ private:
         float tabletPress = std::clamp(physics.tabletPenPress.value, 0.0f, 1.0f);
 
         // 1. Companion hand-drawn comic Mouse OR Graphics Tablet (upper-left beside keyboard — zero overlap!)
-        if (showMouse && gearAlpha > 0.01f) {
+        if (showPointerPeripheral && gearAlpha > 0.01f) {
             drawWithRectLayerAlpha(g, -80.0f, -40.0f, 980.0f, 780.0f, gearAlpha, [&](Graphics& lg) {
                 GraphicsState gs = lg.Save();
                 if (morph > 0.005f) {
@@ -6497,7 +6521,7 @@ private:
         }
 
         // 3. Video 2 Hand-Drawn Angled Wired Keyboard with Disney Squash & Stretch, Micro-Shake, Vivid Glowing Keys & Spark Burst!
-        if (gearAlpha > 0.01f) {
+        if (showKeyboard && gearAlpha > 0.01f) {
             drawWithRectLayerAlpha(g, -80.0f, -40.0f, 980.0f, 780.0f, gearAlpha, [&](Graphics& lg) {
                 GraphicsState gs = lg.Save();
                 if (morph > 0.005f) {
@@ -6525,7 +6549,7 @@ private:
                     ? std::sin(physics.time * 32.0f) * 0.08f * hunt : 0.0f;
                 float effectiveLeftPose = leftPose * (1.0f - morph * 0.85f) + huntTremble;
                 float effectiveRightPose = rightPose * (1.0f - morph * 0.85f) - huntTremble;
-                float effectiveMouseBlend = (showMouse ? mouseBlend : 0.0f) * (1.0f - morph);
+                float effectiveMouseBlend = (showPointerPeripheral ? mouseBlend : 0.0f) * (1.0f - morph);
 
                 // Left Arm (Cat's Right Arm) — slams DEAD-CENTER onto exact pressed left-half keycap, OR glides onto mouse / grips stylus!
                 float lVel = poseOverride ? 0.0f : physics.douniLeftRaise.velocity;
@@ -6544,7 +6568,7 @@ private:
                               cream, taupe, ink, catLW, lVel);
 
                 // Held Hand-Drawn Comic Stylus gripped right at the middle of barrel by Douni's left paw!
-                if (showMouse && isTablet && effectiveMouseBlend > 0.18f) {
+                if (showTablet && isTablet && effectiveMouseBlend > 0.18f) {
                     float penAlpha = smoothstep(0.18f, 0.42f, effectiveMouseBlend);
                     GraphicsState ps = lg.Save();
                     Pt nibDrawPt = { v2Nib.x, v2Nib.y + tabletPress * 4.0f };
@@ -7630,6 +7654,9 @@ private:
         bool keyboardMarquee,
         bool overrideSkinIris,
         float lift,
+        bool showKeyboard,
+        bool showMouse,
+        bool showTablet,
         bool flipped = false
     ) {
         using namespace Gdiplus;
@@ -8383,10 +8410,16 @@ private:
                 carriedNib.x + std::cos(carryPenRad) * (CatPhysics::StylusBarrelGripDistance * carryScale),
                 carriedNib.y + std::sin(carryPenRad) * (CatPhysics::StylusBarrelGripDistance * carryScale)
             };
-            Pt leftGearTarget = physics.isTabletActive
-                ? carriedPenGrip
-                : mapDesk({ CatPhysics::MouseBaseCenter.x + physics.mouseOffset.point().x, CatPhysics::MouseBaseCenter.y + physics.mouseOffset.point().y - 4.0f });
-            Pt rightGearTarget = mapDesk(KeyboardLayout::screenQuadPoint(0.52f, 0.12f));
+            const bool showActivePointer = physics.isTabletActive ? showTablet : showMouse;
+            Pt leftGearTarget = showActivePointer
+                ? (physics.isTabletActive
+                    ? carriedPenGrip
+                    : mapDesk({ CatPhysics::MouseBaseCenter.x + physics.mousePeripheralOffsetX + physics.mouseOffset.point().x,
+                                CatPhysics::MouseBaseCenter.y + physics.mouseOffset.point().y - 4.0f }))
+                : frontLeftLimb.tip;
+            Pt rightGearTarget = showKeyboard
+                ? mapDesk(KeyboardLayout::screenQuadPoint(0.52f, 0.12f))
+                : frontRightLimb.tip;
             carriedLeftLimb.tip = lerpPt(leftGearTarget, frontLeftLimb.tip, startle);
             carriedRightLimb.tip = lerpPt(rightGearTarget, frontRightLimb.tip, startle);
 
@@ -8396,12 +8429,14 @@ private:
                 lg.RotateTransform(carryAngle * RadToDeg);
                 lg.ScaleTransform(carryScale, carryScale);
                 lg.TranslateTransform(-deskAnchor.x, -deskAnchor.y);
-                if (physics.isTabletActive) {
+                if (physics.isTabletActive && showTablet) {
                     drawTablet(lg, physics, kbTheme, eyeTheme);
-                } else {
+                } else if (!physics.isTabletActive && showMouse) {
                     drawMouse(lg, physics, kbSkin);
                 }
-                drawKeyboard(lg, physics, kbSkin, eyeTheme, showKeyLegends, keyboardMarquee, flipped);
+                if (showKeyboard) {
+                    drawKeyboard(lg, physics, kbSkin, eyeTheme, showKeyLegends, keyboardMarquee, flipped);
+                }
                 lg.Restore(gs);
             }
 
@@ -8410,7 +8445,7 @@ private:
             drawDragLimb(carriedRightLimb);
 
             // Held stylus anchored by its middle directly at the carried left paw!
-            if (physics.isTabletActive) {
+            if (physics.isTabletActive && showTablet) {
                 float press = std::clamp(physics.tabletPenPress.value, 0.0f, 1.0f);
                 Pt heldNib = {
                     carriedLeftLimb.tip.x - std::cos(carryPenRad) * (CatPhysics::StylusBarrelGripDistance * carryScale),

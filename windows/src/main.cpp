@@ -29,7 +29,9 @@ using std::max;
 #include "MingwCompat.hpp"
 #include <string>
 #include <vector>
+#include <array>
 #include <initializer_list>
+#include <limits>
 #include <unordered_set>
 #include <cmath>
 #include <cstdlib>
@@ -172,6 +174,7 @@ enum MenuCmd : UINT {
 };
 constexpr const wchar_t* DRESSING_ROOM_CLASS = L"KuroCatDressingRoomClass";
 constexpr const wchar_t* SETTINGS_WINDOW_CLASS = L"KuroCatSettingsWindowClass";
+constexpr const wchar_t* MULTICAT_WINDOW_CLASS = L"KuroCatMultiCatWindowClass";
 constexpr const wchar_t* UPDATE_WINDOW_CLASS = L"KuroCatUpdateWindowClass";
 constexpr int IDC_DRESSING_CHOOSE = 11;
 
@@ -233,6 +236,7 @@ struct RenderedPoseSnapshot {
     int sparkleCount = 0, zzzCount = 0, noteCount = 0;
     int music100 = 0, musicPhase20 = 0, marquee20 = 0;
     int skinSwapMs = -1;
+    uint64_t additionalCatsHash = 0;
 
     bool operator==(const RenderedPoseSnapshot& o) const {
         return w == o.w && h == o.h &&
@@ -252,8 +256,17 @@ struct RenderedPoseSnapshot {
                tail10 == o.tail10 && purr100 == o.purr100 && happy100 == o.happy100 &&
                sparkleCount == o.sparkleCount && zzzCount == o.zzzCount && noteCount == o.noteCount &&
                music100 == o.music100 && musicPhase20 == o.musicPhase20 && marquee20 == o.marquee20 &&
-               skinSwapMs == o.skinSwapMs;
+               skinSwapMs == o.skinSwapMs && additionalCatsHash == o.additionalCatsHash;
     }
+};
+
+enum PeripheralIndex { PeripheralKeyboard, PeripheralMouse, PeripheralMusic, PeripheralTablet, PeripheralGamepad };
+
+struct CatInstance {
+    CatPhysics physics;
+    std::string skinId;
+    bool hasLastHover = false;
+    Pt lastHoverCanvas = {};
 };
 
 struct AppState {
@@ -266,7 +279,12 @@ struct AppState {
 
     CatSettings settings;
     InputEngine input;
+    std::array<InputEngine, 4> routedInputs;
     CatPhysics physics;
+    std::array<CatInstance, 3> additionalCats;
+    int multiCatCount = 1;
+    std::array<int, 5> inputOwners{{0, 0, 0, 0, 0}};
+    int draggedCatIndex = 0;
     WindowsGamepadInput gamepadInput;
     HWND gamepadPrompt = nullptr;
     std::string gamepadID;
@@ -278,6 +296,9 @@ struct AppState {
     int dressingStatusKind = 0;
     float dressingScale = 1.0f;       // DPI scale of the 换装间 layout (design units are 96-dpi pixels)
     HWND settingsWnd = nullptr;     // unified native Settings window (nullptr when closed)
+    HWND multiCatWnd = nullptr;
+    HWND multiCatCountCombo = nullptr;
+    HWND multiCatSkinCombos[4] = {};
     HFONT settingsFont = nullptr;
     HFONT settingsBoldFont = nullptr;
     HFONT settingsTitleFont = nullptr;
@@ -402,6 +423,14 @@ struct AppState {
         }
     }
 };
+
+CatPhysics& physicsFor(AppState& app, int index);
+const CatPhysics& physicsFor(const AppState& app, int index);
+CatSettings settingsForCat(const AppState& app, int index);
+const SkinSpec& activeSkinFor(const AppState& app, int index);
+int sceneWidth(const AppState& app);
+int sceneHeight(const AppState& app);
+int multiCatStride(const AppState& app);
 
 AppState* g_app = nullptr;
 
@@ -1238,8 +1267,8 @@ void setCatClientBounds(AppState& app, int x, int y, int w, int h, HWND after, U
 }
 
 void applyWindowScaleAndPosition(AppState& app, bool anchorBottomCenter, bool persist = true) {
-    int newW = (int)std::round(CatPhysics::CanvasWidth * app.settings.scale);
-    int newH = (int)std::round(CatPhysics::CanvasHeight * app.settings.scale);
+    int newW = (int)std::round(sceneWidth(app) * app.settings.scale);
+    int newH = (int)std::round(sceneHeight(app) * app.settings.scale);
 
     int x = app.settings.posX;
     int y = app.settings.posY;
@@ -1495,12 +1524,19 @@ void housekeeping(AppState& app) {
     if (!app.hwnd) return;
 
     // Read background WASAPI polling result without blocking the UI thread
-    bool prevMusic = app.physics.isMusicPlaying;
     app.audioPollingEnabled.store(app.settings.autoHeadphonesOnMusic, std::memory_order_relaxed);
-    app.physics.isMusicPlaying = app.settings.autoHeadphonesOnMusic
+    const bool musicPlaying = app.settings.autoHeadphonesOnMusic
         ? app.audioSustainedPlaying.load(std::memory_order_relaxed)
         : false;
-    if (app.physics.isMusicPlaying != prevMusic) {
+    bool musicChanged = false;
+    for (int i = 0; i < app.multiCatCount; ++i) {
+        CatPhysics& physics = physicsFor(app, i);
+        const bool assigned = app.inputOwners[PeripheralMusic] == i;
+        const bool previous = physics.isMusicPlaying;
+        physics.isMusicPlaying = assigned && musicPlaying;
+        musicChanged = musicChanged || previous != physics.isMusicPlaying;
+    }
+    if (musicChanged) {
         app.forceRedraw = true;
         app.nextFrameTime = std::min(app.nextFrameTime, now);
     }
@@ -1601,8 +1637,8 @@ void refreshSettingsWindow(AppState& app);
 
 HWND createCatWindow(AppState& app, int x, int y) {
     if (app.settings.obsCaptureMode != 1) app.settings.obsHideDesktop = false;
-    int w = (int)std::round(CatPhysics::CanvasWidth * app.settings.scale);
-    int h = (int)std::round(CatPhysics::CanvasHeight * app.settings.scale);
+    int w = (int)std::round(sceneWidth(app) * app.settings.scale);
+    int h = (int)std::round(sceneHeight(app) * app.settings.scale);
     DWORD ex = catWindowExStyle(app);
     RECT outer = catOuterRect(nullptr, app.settings.obsCaptureMode, ex, w, h);
     return CreateWindowExW(ex, OVERLAY_CLASS, L"KuroCat", catWindowStyle(app.settings.obsCaptureMode),
@@ -1655,6 +1691,7 @@ bool recreateCatWindow(AppState& app) {
     app.inContextMenu = false;
     app.hasLastHover = false;
     app.physics.setDragging(false);
+    for (CatInstance& cat : app.additionalCats) cat.physics.setDragging(false);
     app.hiddenByFullscreen = false;
     DragAcceptFiles(old, FALSE);
     DestroyWindow(old); // WM_DESTROY must not tear down process-wide resources.
@@ -1719,6 +1756,97 @@ const SkinSpec& activeSkin(const AppState& app) {
     return builtInSkin(app.settings.coatTheme);
 }
 
+CatPhysics& physicsFor(AppState& app, int index) {
+    return index <= 0 ? app.physics : app.additionalCats[std::clamp(index - 1, 0, 2)].physics;
+}
+
+int totalPetSessions(const AppState& app) {
+    int total = 0;
+    for (int i = 0; i < app.multiCatCount; ++i) total += physicsFor(app, i).totalPetSessions;
+    return total;
+}
+
+const CatPhysics& physicsFor(const AppState& app, int index) {
+    return index <= 0 ? app.physics : app.additionalCats[std::clamp(index - 1, 0, 2)].physics;
+}
+
+std::string skinIdFor(const AppState& app, int index) {
+    if (index <= 0) {
+        return app.settings.customSkin.empty()
+            ? "builtin:" + std::to_string((int)app.settings.coatTheme)
+            : app.settings.customSkin;
+    }
+    return app.additionalCats[std::clamp(index - 1, 0, 2)].skinId;
+}
+
+CatSettings settingsForCat(const AppState& app, int index) {
+    CatSettings settings = app.settings;
+    if (index > 0) {
+        const std::string id = skinIdFor(app, index);
+        settings.customSkin.clear();
+        if (id.compare(0, 8, "builtin:") == 0) {
+            const int theme = std::atoi(id.c_str() + 8);
+            if (theme >= 0 && theme < 10) settings.coatTheme = (CatCoatTheme)theme;
+        } else {
+            settings.customSkin = id;
+        }
+    }
+    settings.showKeyboardPeripheral = app.inputOwners[PeripheralKeyboard] == index;
+    settings.showMousePeripheral = app.inputOwners[PeripheralMouse] == index;
+    settings.showTabletPeripheral = app.inputOwners[PeripheralTablet] == index;
+    if (app.multiCatCount > 1 && settings.showMousePeripheral) {
+        const float gapMidpointX =
+            (CatPhysics::CanvasWidth - (float)multiCatStride(app)) * 0.5f;
+        const float mouseTargetX = gapMidpointX +
+            (CatPhysics::SeatAnchor.x - gapMidpointX) * 0.4f;
+        settings.mousePeripheralOffsetX = mouseTargetX - CatPhysics::MouseBaseCenter.x;
+    }
+    if (app.inputOwners[PeripheralTablet] != index) settings.tabletMode = 2;
+    return settings;
+}
+
+const SkinSpec& activeSkinFor(const AppState& app, int index) {
+    if (index <= 0) return activeSkin(app);
+    const std::string id = skinIdFor(app, index);
+    if (id.compare(0, 8, "builtin:") != 0) {
+        if (const SkinSpec* skin = app.skins.find(id)) return *skin;
+    }
+    const int theme = id.compare(0, 8, "builtin:") == 0 ? std::atoi(id.c_str() + 8) : (int)app.settings.coatTheme;
+    return builtInSkin((CatCoatTheme)std::clamp(theme, 0, 9));
+}
+
+int multiCatStride(const AppState& app) {
+    return app.multiCatCount > 1 ? 105 : (int)CatPhysics::CanvasWidth;
+}
+
+int sceneWidth(const AppState& app) {
+    return (int)CatPhysics::CanvasWidth + (app.multiCatCount - 1) * multiCatStride(app);
+}
+
+int sceneHeight(const AppState&) { return (int)CatPhysics::CanvasHeight; }
+
+RECT catCellRect(const AppState& app, const RECT& scene, int index) {
+    const float scaleX = (float)(scene.right - scene.left) / sceneWidth(app);
+    const int left = scene.left + (int)std::lround(index * multiCatStride(app) * scaleX);
+    const int right = scene.left + (int)std::lround((index * multiCatStride(app) + CatPhysics::CanvasWidth) * scaleX);
+    return {left, scene.top, right, scene.bottom};
+}
+
+int catIndexAtPoint(const AppState& app, const RECT& scene, POINT point) {
+    int closest = 0;
+    float closestDistance = std::numeric_limits<float>::max();
+    for (int i = 0; i < app.multiCatCount; ++i) {
+        RECT cell = catCellRect(app, scene, i);
+        const float centerX = (cell.left + cell.right) * 0.5f;
+        const float distance = std::fabs(point.x - centerX);
+        if (distance < closestDistance) {
+            closest = i;
+            closestDistance = distance;
+        }
+    }
+    return closest;
+}
+
 const KeyboardSkinSpec& builtInKeyboardSkin(KeyboardTheme theme) {
     static const KeyboardSkinSpec themes[3] = {
         KeyboardSkinSpec::builtInTheme(0),
@@ -1733,6 +1861,120 @@ const KeyboardSkinSpec& activeKeyboardSkin(const AppState& app) {
     if (!app.settings.customKeyboard.empty())
         if (const KeyboardSkinSpec* k = app.kbLibrary.find(app.settings.customKeyboard)) return *k;
     return builtInKeyboardSkin(app.settings.keyboardTheme);
+}
+
+bool validCatSkinId(const AppState& app, const std::string& id) {
+    if (id.compare(0, 8, "builtin:") == 0) {
+        return id.size() == 9 && id[8] >= '0' && id[8] <= '9';
+    }
+    return app.skins.find(id) != nullptr;
+}
+
+bool applyCatSkinId(CatSettings& settings, const std::string& id) {
+    if (id.compare(0, 8, "builtin:") == 0 && id.size() == 9 &&
+        id[8] >= '0' && id[8] <= '9') {
+        settings.coatTheme = (CatCoatTheme)(id[8] - '0');
+        settings.customSkin.clear();
+        settings.overrideSkinIris = false;
+        switch (settings.coatTheme) {
+            case CatCoatTheme::ClassicBlack: settings.eyeTheme = EyeColorTheme::NeonChartreuse; break;
+            case CatCoatTheme::Siamese: settings.eyeTheme = EyeColorTheme::SiameseBlue; break;
+            case CatCoatTheme::Shorthair: settings.eyeTheme = EyeColorTheme::ReferenceHazel; break;
+            case CatCoatTheme::OrangeWhite: settings.eyeTheme = EyeColorTheme::WarmAmber; break;
+            default: break;
+        }
+        return true;
+    }
+    if (id.size() == 16) {
+        settings.customSkin = id;
+        return true;
+    }
+    return false;
+}
+
+void assignPeripheralOwners(AppState& app, int count) {
+    count = std::clamp(count, 1, 4);
+    const int activePeripherals[] = {
+        PeripheralMouse, PeripheralTablet, PeripheralKeyboard, PeripheralMusic, PeripheralGamepad
+    };
+    for (int i = 0; i < 5; ++i) {
+        int owner = i % count;
+        if (count > 1 && owner == app.inputOwners[PeripheralMouse] &&
+            (activePeripherals[i] == PeripheralKeyboard || activePeripherals[i] == PeripheralGamepad)) {
+            owner = (owner + 1) % count;
+        }
+        app.inputOwners[activePeripherals[i]] = owner;
+    }
+}
+
+bool saveMultiCatConfig(const AppState& app) {
+    HKEY key = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\KuroCat", 0, nullptr, 0,
+                        KEY_WRITE, nullptr, &key, nullptr) != ERROR_SUCCESS) return false;
+    std::string value = "v1|" + std::to_string(app.multiCatCount);
+    for (int owner : app.inputOwners) value += "|" + std::to_string(owner);
+    for (int i = 0; i < 4; ++i) {
+        value += "|";
+        value += i < app.multiCatCount ? skinIdFor(app, i) : skinIdFor(app, 0);
+    }
+    std::wstring wide(value.begin(), value.end());
+    const LONG result = RegSetValueExW(key, L"MultiCatConfig", 0, REG_SZ,
+        reinterpret_cast<const BYTE*>(wide.c_str()),
+        static_cast<DWORD>((wide.size() + 1) * sizeof(wchar_t)));
+    RegCloseKey(key);
+    return result == ERROR_SUCCESS;
+}
+
+bool loadMultiCatConfig(AppState& app) {
+    HKEY key = nullptr;
+    const LONG openResult = RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\KuroCat", 0, KEY_READ, &key);
+    if (openResult == ERROR_FILE_NOT_FOUND) return true;
+    if (openResult != ERROR_SUCCESS) return false;
+    DWORD type = 0, bytes = 0;
+    LONG result = RegQueryValueExW(key, L"MultiCatConfig", nullptr, &type, nullptr, &bytes);
+    if (result == ERROR_FILE_NOT_FOUND) {
+        RegCloseKey(key);
+        return true;
+    }
+    if (result != ERROR_SUCCESS || type != REG_SZ || bytes < sizeof(wchar_t) || bytes > 2048) {
+        RegCloseKey(key);
+        return false;
+    }
+    std::vector<wchar_t> buffer(bytes / sizeof(wchar_t) + 1, L'\0');
+    result = RegQueryValueExW(key, L"MultiCatConfig", nullptr, &type,
+        reinterpret_cast<LPBYTE>(buffer.data()), &bytes);
+    RegCloseKey(key);
+    if (result != ERROR_SUCCESS || type != REG_SZ) return false;
+
+    std::string encoded;
+    for (size_t i = 0; buffer[i] != L'\0'; ++i) {
+        if (buffer[i] > 0x7f) return false;
+        encoded.push_back((char)buffer[i]);
+    }
+    std::vector<std::string> fields;
+    size_t start = 0;
+    for (;;) {
+        size_t end = encoded.find('|', start);
+        fields.push_back(encoded.substr(start, end == std::string::npos ? end : end - start));
+        if (end == std::string::npos) break;
+        start = end + 1;
+    }
+    if (fields.size() != 11 || fields[0] != "v1") return false;
+    auto parseSmallInt = [](const std::string& value, int& out) {
+        if (value.empty() || value.size() > 1 || value[0] < '0' || value[0] > '9') return false;
+        out = value[0] - '0';
+        return true;
+    };
+    int count = 0;
+    if (!parseSmallInt(fields[1], count) || count < 1 || count > 4) return false;
+    for (int i = 1; i < count; ++i) {
+        if (!validCatSkinId(app, fields[7 + i])) return false;
+    }
+
+    app.multiCatCount = count;
+    assignPeripheralOwners(app, count);
+    for (int i = 1; i < count; ++i) app.additionalCats[i - 1].skinId = fields[7 + i];
+    return true;
 }
 
 void allowDropsWhenElevated(HWND hwnd) {
@@ -2306,6 +2548,20 @@ bool promptRenameSkin(AppState& app, const std::string& id) {
         app.settings.customSkin = newId;
         app.settings.saveToRegistry();
     }
+    bool multiCatSkinRenamed = false;
+    for (CatInstance& cat : app.additionalCats) {
+        if (cat.skinId == id) {
+            cat.skinId = newId;
+            multiCatSkinRenamed = true;
+        }
+    }
+    if (multiCatSkinRenamed && !saveMultiCatConfig(app)) {
+        MessageBoxW(app.menuOwnerHwnd,
+            pickLang(lang, L"\u76AE\u80A4\u5DF2\u91CD\u547D\u540D\uFF0C\u4F46\u732B\u54AA\u8BBE\u7F6E\u672A\u80FD\u4FDD\u5B58\u3002",
+                     L"The skin was renamed, but the multi-cat setup couldn't be saved.",
+                     L"\u0421\u043A\u0438\u043D \u043F\u0435\u0440\u0435\u0438\u043C\u0435\u043D\u043E\u0432\u0430\u043D, \u043D\u043E \u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438 \u043A\u043E\u0442\u043E\u0432 \u043D\u0435 \u0441\u043E\u0445\u0440\u0430\u043D\u0435\u043D\u044B."),
+            L"KuroCat", MB_OK | MB_ICONWARNING | MB_TOPMOST);
+    }
     refreshDressingRoom(app);
     refreshSettingsWindow(app);
     return true;
@@ -2329,6 +2585,21 @@ void confirmDeleteSkin(AppState& app, const std::string& id) {
         return;
     }
     if (app.settings.customSkin == removing) { app.settings.customSkin.clear(); app.settings.saveToRegistry(); }
+    bool multiCatSkinRemoved = false;
+    for (CatInstance& cat : app.additionalCats) {
+        if (cat.skinId == removing) {
+            const int pets = cat.physics.totalPetSessions;
+            cat = CatInstance();
+            cat.skinId = "builtin:0";
+            cat.physics.totalPetSessions = pets;
+            multiCatSkinRemoved = true;
+        }
+    }
+    if (multiCatSkinRemoved && !saveMultiCatConfig(app)) {
+        MessageBoxW(app.menuOwnerHwnd,
+            L"The skin was deleted, but the multi-cat setup couldn't be saved.",
+            L"KuroCat", MB_OK | MB_ICONWARNING | MB_TOPMOST);
+    }
     refreshDressingRoom(app);
     refreshSettingsWindow(app);
 }
@@ -2525,6 +2796,21 @@ void confirmBatchDeleteSkins(AppState& app) {
         app.settings.customSkin.clear();
         app.settings.saveToRegistry();
     }
+    bool multiCatSkinsRemoved = false;
+    for (CatInstance& cat : app.additionalCats) {
+        if (std::find(removed.begin(), removed.end(), cat.skinId) != removed.end()) {
+            const int pets = cat.physics.totalPetSessions;
+            cat = CatInstance();
+            cat.skinId = "builtin:0";
+            cat.physics.totalPetSessions = pets;
+            multiCatSkinsRemoved = true;
+        }
+    }
+    if (multiCatSkinsRemoved && !saveMultiCatConfig(app)) {
+        MessageBoxW(app.settingsWnd ? app.settingsWnd : app.menuOwnerHwnd,
+            L"Some skins were deleted, but the multi-cat setup couldn't be saved.",
+            L"KuroCat", MB_OK | MB_ICONWARNING | MB_TOPMOST);
+    }
     if (!failed.empty()) {
         std::wstring warn = (lang == UI_LANG_EN)
             ? (L"Deleted " + std::to_wstring(removed.size()) + L", failed " + std::to_wstring(failed.size()) + L".")
@@ -2609,6 +2895,7 @@ enum CtrlId : int {
     ID_TAB_0,
     ID_TAB_1,
     ID_TAB_2,
+    ID_BTN_MULTICAT,
     ID_HEADER_SUB
 };
 
@@ -2877,6 +3164,7 @@ bool pickFolderDialog(HWND owner, const wchar_t* title, const std::wstring& init
 } // namespace settings_ui
 
 void showSettingsWindow(AppState& app);
+void showMultiCatWindow(AppState& app);
 static void fillGamepadSettings(HWND combo,int lang);
 
 void refreshSettingsWindow(AppState& app) {
@@ -3237,6 +3525,7 @@ LRESULT CALLBACK settingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                     case ID_TAB_1: switchSettingsTab(*app, 1); break;
                     case ID_TAB_2: switchSettingsTab(*app, 2); break;
                     case ID_BTN_DRESSING: showDressingRoom(*app); break;
+                    case ID_BTN_MULTICAT: showMultiCatWindow(*app); break;
                     case ID_BTN_RENAME_SKIN:
                         if (!app->settings.customSkin.empty()) promptRenameSkin(*app, app->settings.customSkin);
                         break;
@@ -3262,7 +3551,15 @@ LRESULT CALLBACK settingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                         refreshSettingsWindow(*app);
                         break;
                     case ID_BTN_EDIT_MODE:
-                        app->settings.isEditMode = !app->settings.isEditMode;
+                        if (app->multiCatCount > 1) {
+                            MessageBoxW(hwnd, pickLang(app->settings.language,
+                                L"\u591A\u732B\u5E03\u5C40\u4E0B\u8BF7\u4F7F\u7528\u5E38\u89C4\u7F29\u653E\u8BBE\u7F6E\u8C03\u6574\u5927\u5C0F\uFF1B\u6846\u9009\u7F16\u8F91\u4EC5\u652F\u6301\u5355\u732B\u6A21\u5F0F\u3002",
+                                L"Box editing is available only in single-cat mode. Use the Scale setting for a multi-cat layout.",
+                                L"\u0420\u0435\u0436\u0438\u043C \u0440\u0430\u043C\u043A\u0438 \u0434\u043E\u0441\u0442\u0443\u043F\u0435\u043D \u0442\u043E\u043B\u044C\u043A\u043E \u0434\u043B\u044F \u043E\u0434\u043D\u043E\u0433\u043E \u043A\u043E\u0442\u0430. \u0414\u043B\u044F \u043C\u043D\u043E\u0433\u043E\u043A\u043E\u0442\u043E\u0432\u043E\u0433\u043E \u0440\u0435\u0436\u0438\u043C\u0430 \u0438\u0437\u043C\u0435\u043D\u044F\u0439\u0442\u0435 \u0440\u0430\u0437\u043C\u0435\u0440 \u0432 \u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0435."),
+                                L"KuroCat", MB_OK | MB_ICONINFORMATION);
+                        } else {
+                            app->settings.isEditMode = !app->settings.isEditMode;
+                        }
                         break;
                     case ID_CHK_FLIP:
                         app->settings.flipHorizontal = isChk(id);
@@ -3329,7 +3626,9 @@ LRESULT CALLBACK settingsWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPar
                         break;
                     case ID_CHK_AUTO_HEADPHONES:
                         app->settings.autoHeadphonesOnMusic = isChk(id);
-                        if (!app->settings.autoHeadphonesOnMusic) app->physics.isMusicPlaying = false;
+                        if (!app->settings.autoHeadphonesOnMusic) {
+                            for (int i = 0; i < app->multiCatCount; ++i) physicsFor(*app, i).isMusicPlaying = false;
+                        }
                         app->settings.saveToRegistry();
                         break;
                     case ID_CHK_CLICKTHROUGH:
@@ -3623,6 +3922,11 @@ void showSettingsWindow(AppState& app) {
         SendMessageW(langCb, CB_ADDSTRING, 0, (LPARAM)L"\u7B80\u4F53\u4E2D\u6587");
         SendMessageW(langCb, CB_ADDSTRING, 0, (LPARAM)L"English");
         SendMessageW(langCb, CB_ADDSTRING, 0, (LPARAM)L"Русский");
+        addTabCtrl(2, L"BUTTON", tr(L"多猫与外设分配…", L"Multi-Cat Setup...", L"Настройка нескольких котов..."),
+                   BS_OWNERDRAW | WS_TABSTOP, 140, y + 42, 184, 28, ID_BTN_MULTICAT);
+        addTabCtrl(2, L"STATIC", tr(L"最多 4 只猫；每类输入指定一只负责人。", L"Up to 4 cats; assign each input to one cat.",
+                                   L"До 4 котов; назначьте кота для каждого типа ввода."),
+                   SS_LEFT, 332, y + 47, 150, 34, 0, app.settingsSubFont);
     }
 
     // Bottom Clean Action Bar (no emoji)
@@ -3631,6 +3935,210 @@ void showSettingsWindow(AppState& app) {
 
     settings_ui::rebuildCombosAndSync(app);
     switchSettingsTab(app, app.settingsTab);
+    ShowWindow(win, SW_SHOWNORMAL);
+    SetForegroundWindow(win);
+}
+
+namespace multicat_ui {
+constexpr int ID_COUNT = 9001;
+constexpr int ID_SKIN_BASE = 9010;
+constexpr int ID_APPLY = 9030;
+constexpr int ID_CANCEL = 9031;
+
+int selectedSkinChoice(HWND combo) {
+    const LRESULT selection = SendMessageW(combo, CB_GETCURSEL, 0, 0);
+    if (selection == CB_ERR) return 0;
+    const LRESULT data = SendMessageW(combo, CB_GETITEMDATA, (WPARAM)selection, 0);
+    return data == CB_ERR ? 0 : (int)data;
+}
+
+void syncCount(AppState& app) {
+    const int count = std::clamp((int)SendMessageW(app.multiCatCountCombo, CB_GETCURSEL, 0, 0) + 1, 1, 4);
+    for (int i = 0; i < 4; ++i) {
+        if (app.multiCatSkinCombos[i]) EnableWindow(app.multiCatSkinCombos[i], i < count);
+    }
+}
+}
+
+LRESULT CALLBACK multiCatWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    AppState* app = g_app;
+    switch (msg) {
+        case WM_COMMAND:
+            if (!app) return 0;
+            if (LOWORD(wParam) == multicat_ui::ID_COUNT && HIWORD(wParam) == CBN_SELCHANGE) {
+                multicat_ui::syncCount(*app);
+                return 0;
+            }
+            if (HIWORD(wParam) == BN_CLICKED && LOWORD(wParam) == multicat_ui::ID_CANCEL) {
+                DestroyWindow(hwnd);
+                return 0;
+            }
+            if (HIWORD(wParam) == BN_CLICKED && LOWORD(wParam) == multicat_ui::ID_APPLY) {
+                const int oldCount = app->multiCatCount;
+                const int count = std::clamp((int)SendMessageW(app->multiCatCountCombo, CB_GETCURSEL, 0, 0) + 1, 1, 4);
+                std::array<std::string, 4> skinIds{};
+                for (int i = 0; i < count; ++i) {
+                    const int choice = multicat_ui::selectedSkinChoice(app->multiCatSkinCombos[i]);
+                    if (choice >= 0 && choice < 10) {
+                        skinIds[i] = "builtin:" + std::to_string(choice);
+                    } else {
+                        const size_t importedIndex = (size_t)(choice - 10);
+                        if (importedIndex >= app->skins.skins.size()) {
+                            MessageBoxW(hwnd, pickLang(app->settings.language,
+                                L"\u65E0\u6CD5\u4FDD\u5B58\uFF1A\u76AE\u80A4\u9009\u62E9\u5DF2\u65E0\u6548\u3002",
+                                L"Couldn't save: a selected skin is no longer available.",
+                                L"Не удалось сохранить: выбранный скин больше недоступен."),
+                                L"KuroCat", MB_OK | MB_ICONWARNING);
+                            return 0;
+                        }
+                        skinIds[i] = app->skins.skins[importedIndex].id;
+                    }
+                }
+                if (!applyCatSkinId(app->settings, skinIds[0])) {
+                    MessageBoxW(hwnd, L"Couldn't apply the selected cat skin.", L"KuroCat", MB_OK | MB_ICONWARNING);
+                    return 0;
+                }
+                for (int i = 1; i < count; ++i) {
+                    CatInstance& cat = app->additionalCats[i - 1];
+                    if (i >= oldCount || cat.skinId != skinIds[i]) {
+                        const int pets = cat.physics.totalPetSessions;
+                        cat.physics = CatPhysics();
+                        cat.physics.totalPetSessions = pets;
+                    }
+                    cat.skinId = skinIds[i];
+                }
+                for (int i = count; i < 4; ++i) {
+                    if (i > 0) app->additionalCats[i - 1] = CatInstance();
+                }
+                app->multiCatCount = count;
+                assignPeripheralOwners(*app, count);
+                app->settings.isEditMode = false;
+                for (int i = 0; i < 4; ++i) physicsFor(*app, i).gamepad = {};
+                app->gamepadID.clear();
+                app->settings.saveToRegistry();
+                const bool saved = saveMultiCatConfig(*app);
+                applyWindowScaleAndPosition(*app, false, true);
+                app->forceRedraw = true;
+                app->nextFrameTime = 0.0;
+                if (!saved) {
+                    MessageBoxW(hwnd, pickLang(app->settings.language,
+                        L"\u732B\u54AA\u8BBE\u7F6E\u5DF2\u5E94\u7528\uFF0C\u4F46\u65E0\u6CD5\u5199\u5165\u6CE8\u518C\u8868\u3002\u4E0B\u6B21\u542F\u52A8\u65F6\u4E0D\u4F1A\u4FDD\u7559\u3002",
+                        L"The setup is active, but Windows couldn't save it. It won't persist after restart.",
+                        L"Настройки применены, но не сохранены в реестре и сбросятся после перезапуска."),
+                        L"KuroCat", MB_OK | MB_ICONWARNING);
+                }
+                DestroyWindow(hwnd);
+                return 0;
+            }
+            return 0;
+        case WM_CLOSE:
+            DestroyWindow(hwnd);
+            return 0;
+        case WM_DESTROY:
+            if (app && app->multiCatWnd == hwnd) {
+                app->multiCatWnd = nullptr;
+                app->multiCatCountCombo = nullptr;
+                for (HWND& control : app->multiCatSkinCombos) control = nullptr;
+            }
+            return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+void showMultiCatWindow(AppState& app) {
+    if (app.multiCatWnd && IsWindow(app.multiCatWnd)) {
+        ShowWindow(app.multiCatWnd, SW_SHOWNORMAL);
+        SetForegroundWindow(app.multiCatWnd);
+        return;
+    }
+    HINSTANCE inst = GetModuleHandleW(nullptr);
+    static bool registered = false;
+    if (!registered) {
+        WNDCLASSEXW wc = {};
+        wc.cbSize = sizeof(wc);
+        wc.lpfnWndProc = multiCatWndProc;
+        wc.hInstance = inst;
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+        wc.lpszClassName = MULTICAT_WINDOW_CLASS;
+        registered = RegisterClassExW(&wc) != 0;
+    }
+    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
+    RECT frame = {0, 0, 520, 340};
+    AdjustWindowRectEx(&frame, style, FALSE, 0);
+    const int width = frame.right - frame.left;
+    const int height = frame.bottom - frame.top;
+    RECT work = {};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    const int x = work.left + std::max(0, static_cast<int>((work.right - work.left - width) / 2));
+    const int y = work.top + std::max(0, static_cast<int>((work.bottom - work.top - height) / 2));
+    HWND win = CreateWindowExW(0, MULTICAT_WINDOW_CLASS,
+        pickLang(app.settings.language, L"\u591A\u732B\u8BBE\u7F6E", L"Multi-Cat Setup", L"\u041D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0430 \u043A\u043E\u0442\u043E\u0432"),
+        style, x, y, width, height, app.settingsWnd, nullptr, inst, nullptr);
+    if (!win) return;
+    app.multiCatWnd = win;
+
+    auto add = [&](const wchar_t* cls, const std::wstring& label, DWORD controlStyle,
+                   int px, int py, int pw, int ph, int id) {
+        HWND control = CreateWindowExW(0, cls, label.c_str(), WS_CHILD | WS_VISIBLE | controlStyle,
+            px, py, pw, ph, win, (HMENU)(INT_PTR)id, inst, nullptr);
+        if (control) SendMessageW(control, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), TRUE);
+        return control;
+    };
+    auto tr = [&](const wchar_t* zh, const wchar_t* en, const wchar_t* ru) {
+        return std::wstring(pickLang(app.settings.language, zh, en, ru));
+    };
+    add(L"STATIC", tr(L"\u732B\u54AA\u6570\u91CF", L"Number of cats", L"\u041A\u043E\u043B\u0438\u0447\u0435\u0441\u0442\u0432\u043E \u043A\u043E\u0442\u043E\u0432"), SS_LEFT, 24, 20, 130, 24, 0);
+    app.multiCatCountCombo = add(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL, 160, 18, 110, 110, multicat_ui::ID_COUNT);
+    for (int count = 1; count <= 4; ++count) {
+        std::wstring label = std::to_wstring(count);
+        SendMessageW(app.multiCatCountCombo, CB_ADDSTRING, 0, (LPARAM)label.c_str());
+    }
+    SendMessageW(app.multiCatCountCombo, CB_SETCURSEL, (WPARAM)(app.multiCatCount - 1), 0);
+
+    for (int cat = 0; cat < 4; ++cat) {
+        const int rowY = 58 + cat * 39;
+        std::wstring catLabel = pickLang(app.settings.language,
+            L"\u732B " + std::to_wstring(cat + 1),
+            L"Cat " + std::to_wstring(cat + 1),
+            L"\u041A\u043E\u0442 " + std::to_wstring(cat + 1));
+        add(L"STATIC", catLabel, SS_LEFT, 24, rowY + 3, 110, 22, 0);
+        app.multiCatSkinCombos[cat] = add(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL,
+            140, rowY, 348, 138, multicat_ui::ID_SKIN_BASE + cat);
+        for (int choice = 0; choice < 10; ++choice) {
+            const SkinSpec& skin = builtInSkin((CatCoatTheme)choice);
+            const std::wstring name = localizedSkinName(app.settings.language, skin);
+            const LRESULT item = SendMessageW(app.multiCatSkinCombos[cat], CB_ADDSTRING, 0, (LPARAM)name.c_str());
+            SendMessageW(app.multiCatSkinCombos[cat], CB_SETITEMDATA, (WPARAM)item, (LPARAM)choice);
+        }
+        for (size_t i = 0; i < app.skins.skins.size(); ++i) {
+            const std::wstring name = utf8ToWide(app.skins.displayName(app.skins.skins[i]));
+            const LRESULT item = SendMessageW(app.multiCatSkinCombos[cat], CB_ADDSTRING, 0, (LPARAM)name.c_str());
+            SendMessageW(app.multiCatSkinCombos[cat], CB_SETITEMDATA, (WPARAM)item, (LPARAM)(10 + i));
+        }
+        const std::string id = skinIdFor(app, cat);
+        int choice = 0;
+        if (id.compare(0, 8, "builtin:") == 0) choice = std::clamp(std::atoi(id.c_str() + 8), 0, 9);
+        else {
+            for (size_t i = 0; i < app.skins.skins.size(); ++i) {
+                if (app.skins.skins[i].id == id) { choice = 10 + (int)i; break; }
+            }
+        }
+        for (LRESULT item = 0; item < SendMessageW(app.multiCatSkinCombos[cat], CB_GETCOUNT, 0, 0); ++item) {
+            if ((int)SendMessageW(app.multiCatSkinCombos[cat], CB_GETITEMDATA, (WPARAM)item, 0) == choice) {
+                SendMessageW(app.multiCatSkinCombos[cat], CB_SETCURSEL, (WPARAM)item, 0);
+                break;
+            }
+        }
+    }
+
+    multicat_ui::syncCount(app);
+    add(L"STATIC", tr(L"\u952E\u76D8\u3001\u9F20\u6807\u3001\u6570\u4F4D\u677F\u548C\u624B\u67C4\u81EA\u52A8\u5206\u914D\uFF1B\u542C\u6B4C\u8033\u673A\u6548\u679C\u8DDF\u968F\u952E\u76D8\u8D1F\u8D23\u732B\u3002",
+        L"Keyboard, mouse, tablet and gamepad are assigned automatically; headphones follow the keyboard cat.",
+        L"\u041A\u043B\u0430\u0432\u0438\u0430\u0442\u0443\u0440\u0430, \u043C\u044B\u0448\u044C, \u043F\u043B\u0430\u043D\u0448\u0435\u0442 \u0438 \u0433\u0435\u0439\u043C\u043F\u0430\u0434 \u0440\u0430\u0441\u043F\u0440\u0435\u0434\u0435\u043B\u044F\u044E\u0442\u0441\u044F \u0430\u0432\u0442\u043E\u043C\u0430\u0442\u0438\u0447\u0435\u0441\u043A\u0438; \u043D\u0430\u0443\u0448\u043D\u0438\u043A\u0438 \u0443 \u043A\u043E\u0442\u0430, \u043E\u0442\u0432\u0435\u0447\u0430\u044E\u0449\u0435\u0433\u043E \u0437\u0430 \u043A\u043B\u0430\u0432\u0438\u0430\u0442\u0443\u0440\u0443."),
+        SS_LEFT, 24, 230, 465, 36, 0);
+    add(L"BUTTON", tr(L"\u5E94\u7528", L"Apply", L"\u041F\u0440\u0438\u043C\u0435\u043D\u0438\u0442\u044C"), BS_DEFPUSHBUTTON, 318, 278, 80, 30, multicat_ui::ID_APPLY);
+    add(L"BUTTON", tr(L"\u53D6\u6D88", L"Cancel", L"\u041E\u0442\u043C\u0435\u043D\u0430"), BS_PUSHBUTTON, 408, 278, 80, 30, multicat_ui::ID_CANCEL);
     ShowWindow(win, SW_SHOWNORMAL);
     SetForegroundWindow(win);
 }
@@ -4124,14 +4632,14 @@ void showContextMenu(AppState& app, POINT screenPt) {
     std::wstring stats = (lang == UI_LANG_EN)
         ? (L"Today " + std::to_wstring(app.input.totalKeystrokesToday)
             + L"  \u00B7  KPM " + std::to_wstring(app.input.currentKPM())
-            + L"  \u00B7  Pets " + std::to_wstring(app.physics.totalPetSessions))
+            + L"  \u00B7  Pets " + std::to_wstring(totalPetSessions(app)))
         : (lang == UI_LANG_RU)
         ? (L"Сегодня " + std::to_wstring(app.input.totalKeystrokesToday)
             + L"  \u00B7  KPM " + std::to_wstring(app.input.currentKPM())
-            + L"  \u00B7  Погладили " + std::to_wstring(app.physics.totalPetSessions))
+            + L"  \u00B7  Погладили " + std::to_wstring(totalPetSessions(app)))
         : (L"\u4ECA\u65E5\u51FB\u952E " + std::to_wstring(app.input.totalKeystrokesToday)
             + L"  \u00B7  KPM " + std::to_wstring(app.input.currentKPM())
-            + L"  \u00B7  \u6478\u732B " + std::to_wstring(app.physics.totalPetSessions) + L" \u6B21");
+            + L"  \u00B7  \u6478\u732B " + std::to_wstring(totalPetSessions(app)) + L" \u6B21");
     AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, stats.c_str());
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
@@ -4667,18 +5175,18 @@ static void showGamepadPrompt(AppState& app,int recommendation) {
     ShowWindow(hwnd,SW_SHOWNOACTIVATE);
 }
 
-static void updateGamepad(AppState& app,double now,float dt,bool supportsGamepad) {
+static void updateGamepad(AppState& app, CatPhysics& physics, double now, float dt, bool supportsGamepad) {
     const auto device = app.gamepadInput.poll(now,app.settings.gamepad.mode != 4);
     if (app.gamepadID != device.id) {
         dismissGamepadPrompt(app);
         app.gamepadID = device.id;
         app.gamepadDeferred = false;
-        app.physics.gamepad = {};
+        physics.gamepad = {};
     }
     const int layout = device.id.empty() ? 0 : app.settings.gamepad.choice(device);
     if (!supportsGamepad || device.id.empty() || layout) dismissGamepadPrompt(app);
     else if (!app.gamepadDeferred) showGamepadPrompt(app,device.recommendation);
-    app.physics.gamepad.update(device.input,supportsGamepad ? layout : 0,std::clamp(dt,0.0f,0.15f));
+    physics.gamepad.update(device.input,supportsGamepad ? layout : 0,std::clamp(dt,0.0f,0.15f));
 }
 
 bool physicsLooksSane(const CatPhysics& p) {
@@ -4719,7 +5227,11 @@ void tickAndRender(AppState& app) {
         };
         int targetIdx = (int)((now - app.demoStartTime) / 0.13);
         while (app.demoStepIdx <= targetIdx && app.demoStepIdx < 10) {
-            app.physics.triggerKeyDown(demoKeys[app.demoStepIdx], app.settings, activeSkin(app).typingStyle == SkinTypingStyle::Douni, &app.input.activeKeys);
+            const int target = app.inputOwners[PeripheralKeyboard];
+            CatSettings settings = settingsForCat(app, target);
+            const SkinSpec& skin = activeSkinFor(app, target);
+            physicsFor(app, target).triggerKeyDown(demoKeys[app.demoStepIdx], settings,
+                skin.typingStyle == SkinTypingStyle::Douni, &app.input.activeKeys);
             app.demoStepIdx++;
         }
         if (app.demoStepIdx >= 10) app.demoActive = false;
@@ -4730,71 +5242,131 @@ void tickAndRender(AppState& app) {
     int w = std::max(1, (int)(wr.right - wr.left));
     int h = std::max(1, (int)(wr.bottom - wr.top));
 
-    const SkinSpec& curSkin = activeSkin(app);
-    bool isClassicBuiltIn = (curSkin.id == "builtin:0" || curSkin.id == "builtin:1" || curSkin.id == "builtin:2" || curSkin.id == "builtin:3");
-    updateGamepad(app,now,dt,curSkin.supportsGamepad());
-    app.physics.step(dt, wr, app.input, app.settings,
-                     curSkin.typingStyle == SkinTypingStyle::Douni,
-                     curSkin.renderStyle == SkinRenderStyle::Douni,
-                     isClassicBuiltIn,
-                     curSkin.renderStyle == SkinRenderStyle::Beagle);
-    if (!physicsLooksSane(app.physics)) {
-        // A single non-finite value would otherwise make every later frame draw nothing (the cat
-        // "vanishes" until restart). Rebuild the pose but keep the session statistics.
-        int pets = app.physics.totalPetSessions;
-        app.physics = CatPhysics();
-        app.physics.totalPetSessions = pets;
+    app.input.pollMouse(dt);
+    const int keyboardOwner = app.inputOwners[PeripheralKeyboard];
+    const int mouseOwner = app.inputOwners[PeripheralMouse];
+    const int tabletOwner = app.inputOwners[PeripheralTablet];
+    const int gamepadOwner = app.inputOwners[PeripheralGamepad];
+    const bool tabletInputActive = app.input.isTabletInUse();
+    for (int i = 0; i < app.multiCatCount; ++i) {
+        RECT cell = catCellRect(app, wr, i);
+        InputEngine& routed = app.routedInputs[i];
+        routed.routedState = true;
+        const bool ownsKeyboard = keyboardOwner == i;
+        const bool ownsMouse = mouseOwner == i;
+        const bool ownsTablet = tabletOwner == i;
+        const bool receivesPointer = (ownsMouse && (!tabletInputActive || ownsTablet)) ||
+                                    (ownsTablet && tabletInputActive);
+        routed.activeKeys = ownsKeyboard ? app.input.activeKeys : std::unordered_set<PhysicalKey>{};
+        routed.pressedOrder = ownsKeyboard ? app.input.pressedOrder : std::vector<PhysicalKey>{};
+        routed.lastKeyActivityTime = ownsKeyboard ? app.input.lastKeyActivityTime : -1000.0;
+        routed.routedKpm = ownsKeyboard ? app.input.currentKPM() : 0;
+        routed.totalKeystrokesToday = app.input.totalKeystrokesToday;
+        routed.leftMouseDown = receivesPointer && app.input.leftMouseDown;
+        routed.rightMouseDown = ownsMouse && app.input.rightMouseDown;
+        routed.otherMouseDown = ownsMouse && app.input.otherMouseDown;
+        routed.lastMouseClickTime = ownsMouse ? app.input.lastMouseClickTime : -1000.0;
+        routed.lastMouseMoveTime = receivesPointer ? app.input.lastMouseMoveTime : -1000.0;
+        routed.mouseVelocity = receivesPointer ? app.input.mouseVelocity : Pt{0.0f, 0.0f};
+        routed.rawDeltaAccumX = 0.0f;
+        routed.rawDeltaAccumY = 0.0f;
+        routed.routedTabletConnected = ownsTablet && app.input.isTabletConnected();
+        if (receivesPointer) {
+            routed.lastCursorPos = app.input.lastCursorPos;
+        } else {
+            routed.lastCursorPos = {
+                cell.left + (LONG)std::lround((cell.right - cell.left) * 0.51f),
+                cell.top + (LONG)std::lround((cell.bottom - cell.top) * 0.39f)
+            };
+        }
     }
-    app.physics.skinSwap.update(curSkin, dt, app.settings.skinSwapAnimation);
+
+    const SkinSpec& padSkin = activeSkinFor(app, gamepadOwner);
+    updateGamepad(app, physicsFor(app, gamepadOwner), now, dt, padSkin.supportsGamepad());
+
+    for (int i = 0; i < app.multiCatCount; ++i) {
+        CatPhysics& physics = physicsFor(app, i);
+        CatSettings settings = settingsForCat(app, i);
+        const SkinSpec& skin = activeSkinFor(app, i);
+        const bool classic = skin.id == "builtin:0" || skin.id == "builtin:1" ||
+            skin.id == "builtin:2" || skin.id == "builtin:3";
+        const RECT cell = catCellRect(app, wr, i);
+        physics.step(dt, cell, app.routedInputs[i], settings,
+                     skin.typingStyle == SkinTypingStyle::Douni,
+                     skin.renderStyle == SkinRenderStyle::Douni,
+                     classic, skin.renderStyle == SkinRenderStyle::Beagle);
+        if (!physicsLooksSane(physics)) {
+            const int pets = physics.totalPetSessions;
+            physics = CatPhysics();
+            physics.totalPetSessions = pets;
+        }
+        physics.skinSwap.update(skin, dt, settings.skinSwapAnimation);
+    }
 
     // Smart Click-Through + Petting Detection
     if (!app.isDragging && app.activeResizeCorner < 0 && !app.isRotating) {
         POINT cur = {};
         GetCursorPos(&cur);
-        if (PtInRect(&wr, cur)) {
-            Pt rawCp = {
-                (float)(cur.x - wr.left) / (float)w * CatPhysics::CanvasWidth,
-                (float)(cur.y - wr.top)  / (float)h * CatPhysics::CanvasHeight
-            };
-            if (app.settings.isEditMode) {
-                setClickThrough(app.hwnd, false);
-                app.hasLastHover = false;
-            } else {
-                Pt cp = CatRenderer::canvasPointToCatSpace(rawCp, app.settings.flipHorizontal, app.settings.rotationDeg);
-                CatHitZone zone = CatRenderer::hitTest(cp, app.physics, activeSkin(app));
-                app.physics.updateTailHover(&cp);
+        bool anyHitZone = false;
+        if (app.settings.isEditMode) {
+            app.hasLastHover = false;
+            for (int i = 1; i < app.multiCatCount; ++i) app.additionalCats[i - 1].hasLastHover = false;
+            setClickThrough(app.hwnd, false);
+        } else {
+            const int hoveredCat = catIndexAtPoint(app, wr, cur);
+            for (int i = 0; i < app.multiCatCount; ++i) {
+                CatPhysics& physics = physicsFor(app, i);
+                CatSettings settings = settingsForCat(app, i);
+                const SkinSpec& skin = activeSkinFor(app, i);
+                const RECT cell = catCellRect(app, wr, i);
+                if (i != hoveredCat) {
+                    bool& hasHover = i == 0 ? app.hasLastHover : app.additionalCats[i - 1].hasLastHover;
+                    hasHover = false;
+                    physics.updateTailHover(nullptr);
+                    continue;
+                }
+                const bool inside = PtInRect(&cell, cur) != FALSE;
+                bool& hasHover = i == 0 ? app.hasLastHover : app.additionalCats[i - 1].hasLastHover;
+                Pt& lastHover = i == 0 ? app.lastHoverCanvas : app.additionalCats[i - 1].lastHoverCanvas;
+                if (!inside) {
+                    hasHover = false;
+                    physics.updateTailHover(nullptr);
+                    continue;
+                }
+                const float cellW = (float)(cell.right - cell.left);
+                const float cellH = (float)(cell.bottom - cell.top);
+                Pt rawCp = {
+                    (float)(cur.x - cell.left) / std::max(1.0f, cellW) * CatPhysics::CanvasWidth,
+                    (float)(cur.y - cell.top) / std::max(1.0f, cellH) * CatPhysics::CanvasHeight
+                };
+                Pt cp = CatRenderer::canvasPointToCatSpace(rawCp, settings.flipHorizontal, settings.rotationDeg);
+                const CatHitZone zone = CatRenderer::hitTest(cp, physics, skin);
+                anyHitZone = anyHitZone || zone != CatHitZone::None;
+                physics.updateTailHover(&cp);
                 if (zone == CatHitZone::Head) {
-                    bool skipPetForHunt = ((curSkin.renderStyle == SkinRenderStyle::Douni || curSkin.renderStyle == SkinRenderStyle::Beagle) && app.physics.huntIntensity.value > 0.20f);
-                    if (!skipPetForHunt && app.hasLastHover) {
-                        float d = std::hypot(cp.x - app.lastHoverCanvas.x, cp.y - app.lastHoverCanvas.y);
-                        if (d > 1.2f && d < 80.0f) {
-                            app.physics.registerPetStroke(cp, d, true, app.settings);
-                            if (app.physics.totalPetSessions != app.lastSavedPetSessions) {
-                                app.lastSavedPetSessions = app.physics.totalPetSessions;
-                                CatSettings::saveStatsToRegistry(app.statsDay, app.input.totalKeystrokesToday, app.physics.totalPetSessions);
+                    const bool skipPetForHunt = ((skin.renderStyle == SkinRenderStyle::Douni || skin.renderStyle == SkinRenderStyle::Beagle)
+                        && physics.huntIntensity.value > 0.20f);
+                    if (!skipPetForHunt && hasHover) {
+                        const float distance = std::hypot(cp.x - lastHover.x, cp.y - lastHover.y);
+                        if (distance > 1.2f && distance < 80.0f) {
+                            physics.registerPetStroke(cp, distance, true, settings);
+                            const int petTotal = totalPetSessions(app);
+                            if (petTotal != app.lastSavedPetSessions) {
+                                app.lastSavedPetSessions = petTotal;
+                                CatSettings::saveStatsToRegistry(app.statsDay, app.input.totalKeystrokesToday, app.lastSavedPetSessions);
                             }
                         }
                     }
-                    app.lastHoverCanvas = cp;
-                    app.hasLastHover = true;
+                    lastHover = cp;
+                    hasHover = true;
                 } else {
-                    app.hasLastHover = false;
+                    hasHover = false;
                 }
-                // Holding Alt temporarily unlocks click-through so user can ALWAYS right-click or drag the cat!
-                // In Green Screen mode (non-layered window), keep WS_EX_TRANSPARENT off unless fullClickThrough is active,
-                // so window capture tools never skip or misread the solid green-screen window.
-                bool altHeld = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
-                bool holdClickable = app.rButtonDown || app.pendingMenuAfterAlt;
-                bool clickThrough = !holdClickable && ((app.settings.fullClickThrough && !altHeld)
-                                  || (app.settings.obsCaptureMode != 2 && zone == CatHitZone::None));
-                setClickThrough(app.hwnd, clickThrough);
             }
-        } else {
-            app.hasLastHover = false;
-            app.physics.updateTailHover(nullptr);
             bool altHeld = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
             bool holdClickable = app.rButtonDown || app.pendingMenuAfterAlt;
-            bool clickThrough = !holdClickable && ((app.settings.fullClickThrough && !altHeld) || (app.settings.obsCaptureMode != 2));
+            const bool clickThrough = !holdClickable &&
+                ((app.settings.fullClickThrough && !altHeld) || (app.settings.obsCaptureMode != 2 && !anyHitZone));
             setClickThrough(app.hwnd, clickThrough);
         }
     }
@@ -4815,6 +5387,7 @@ void tickAndRender(AppState& app) {
         }
     }
 
+    const SkinSpec& curSkin = activeSkinFor(app, 0);
     RenderedPoseSnapshot curPose;
     curPose.w = w;
     curPose.h = h;
@@ -4860,6 +5433,29 @@ void tickAndRender(AppState& app) {
     curPose.musicPhase20 = (app.physics.musicIntensity > 0.01f) ? (int)std::lround(app.physics.musicPhase * 20.0f) : 0;
     curPose.marquee20 = app.settings.showsKeyboardMarquee() ? (int)std::lround(app.physics.marqueePhase * 20.0f) : 0;
     curPose.skinSwapMs = app.physics.isSkinSwapping() ? (int)std::lround(app.physics.skinSwap.elapsed() * 1000.0f) : -1;
+    uint64_t multiHash = 14695981039346656037ULL;
+    auto mixMulti = [&](uint64_t value) {
+        multiHash ^= value;
+        multiHash *= 1099511628211ULL;
+    };
+    mixMulti((uint64_t)app.multiCatCount);
+    for (int i = 1; i < app.multiCatCount; ++i) {
+        const CatPhysics& p = physicsFor(app, i);
+        for (char c : skinIdFor(app, i)) mixMulti((unsigned char)c);
+        mixMulti((uint64_t)std::llround(p.time * 60.0));
+        mixMulti((uint64_t)std::llround(p.headYaw.value * 100.0f));
+        mixMulti((uint64_t)std::llround(p.headPitch.value * 100.0f));
+        mixMulti((uint64_t)std::llround(p.leftPaw.y.value * 10.0f));
+        mixMulti((uint64_t)std::llround(p.rightPaw.y.value * 10.0f));
+        mixMulti((uint64_t)std::llround(p.tailTip.x.value * 10.0f + p.tailPhase * 10.0f));
+        mixMulti((uint64_t)std::llround(p.sleepiness * 100.0f));
+        mixMulti((uint64_t)std::llround(p.musicIntensity * 100.0f));
+        mixMulti((uint64_t)std::llround(p.scruffDrag.value * 100.0f));
+        mixMulti((uint64_t)p.sparkles.size());
+        for (PhysicalKey key : app.routedInputs[i].activeKeys) mixMulti((uint64_t)key);
+        mixMulti((uint64_t)p.gamepad.keys);
+    }
+    curPose.additionalCatsHash = multiHash;
 
     if (!app.forceRedraw && curPose == app.lastRenderedPose) {
         return;
@@ -4874,8 +5470,56 @@ void tickAndRender(AppState& app) {
     Gdiplus::Bitmap bmp(w, h, w * 4, PixelFormat32bppPARGB, static_cast<BYTE*>(app.dibBits));
     Gdiplus::Graphics g(&bmp);
     g.Clear(app.settings.obsCaptureMode == 2 ? Gdiplus::Color(255, 0, 255, 0) : Gdiplus::Color(0, 0, 0, 0));
-    g.ScaleTransform((float)w / CatPhysics::CanvasWidth, (float)h / CatPhysics::CanvasHeight);
-    CatRenderer::draw(g, app.physics, app.settings, activeSkin(app), activeKeyboardSkin(app));
+    g.ScaleTransform((float)w / sceneWidth(app), (float)h / sceneHeight(app));
+    if (app.multiCatCount > 1) {
+        const float deskWidth = (float)sceneWidth(app);
+        const float deskBackY = CatPhysics::CanvasHeight - 76.0f;
+        const float deskFrontY = CatPhysics::CanvasHeight - 26.0f;
+        const float deskBottomY = CatPhysics::CanvasHeight;
+        const float backInset = 24.0f;
+
+        Gdiplus::PointF facePoints[4] = {
+            { 0.0f, deskFrontY }, { deskWidth, deskFrontY },
+            { deskWidth - 10.0f, deskBottomY }, { 10.0f, deskBottomY }
+        };
+        Gdiplus::GraphicsPath facePath;
+        facePath.AddPolygon(facePoints, 4);
+        Gdiplus::LinearGradientBrush faceBrush(
+            Gdiplus::PointF(0.0f, deskFrontY), Gdiplus::PointF(0.0f, deskBottomY),
+            Gdiplus::Color(255, 139, 88, 57), Gdiplus::Color(255, 94, 56, 38));
+        g.FillPath(&faceBrush, &facePath);
+        Gdiplus::Pen faceEdge(Gdiplus::Color(255, 83, 50, 34), 1.2f);
+        g.DrawPath(&faceEdge, &facePath);
+
+        Gdiplus::PointF topPoints[4] = {
+            { backInset, deskBackY }, { deskWidth - backInset, deskBackY },
+            { deskWidth, deskFrontY }, { 0.0f, deskFrontY }
+        };
+        Gdiplus::GraphicsPath topPath;
+        topPath.AddPolygon(topPoints, 4);
+        Gdiplus::LinearGradientBrush topBrush(
+            Gdiplus::PointF(0.0f, deskBackY), Gdiplus::PointF(0.0f, deskFrontY),
+            Gdiplus::Color(255, 205, 169, 124), Gdiplus::Color(255, 165, 119, 80));
+        g.FillPath(&topBrush, &topPath);
+        Gdiplus::Pen topEdge(Gdiplus::Color(255, 91, 59, 40), 1.3f);
+        g.DrawPath(&topEdge, &topPath);
+
+        Gdiplus::Pen grain(Gdiplus::Color(52, 112, 72, 49), 0.8f);
+        for (float t : { 0.34f, 0.68f }) {
+            const float y = deskBackY + (deskFrontY - deskBackY) * t;
+            const float inset = backInset * (1.0f - t);
+            g.DrawLine(&grain, inset + 8.0f, y, deskWidth - inset - 8.0f, y);
+        }
+        Gdiplus::Pen frontLip(Gdiplus::Color(190, 229, 188, 137), 1.0f);
+        g.DrawLine(&frontLip, 2.0f, deskFrontY + 2.0f, deskWidth - 2.0f, deskFrontY + 2.0f);
+    }
+    for (int i = 0; i < app.multiCatCount; ++i) {
+        Gdiplus::GraphicsState state = g.Save();
+        g.TranslateTransform((float)(i * multiCatStride(app)), 0.0f);
+        CatSettings settings = settingsForCat(app, i);
+        CatRenderer::draw(g, physicsFor(app, i), settings, activeSkinFor(app, i), activeKeyboardSkin(app));
+        g.Restore(state);
+    }
 
     g.Flush(Gdiplus::FlushIntentionSync);
     if (app.settings.obsCaptureMode == 2) {
@@ -4906,20 +5550,28 @@ void tickAndRender(AppState& app) {
 
 double desiredFrameInterval(const AppState& app, double now) {
     if (!app.isVisible || app.hiddenByFullscreen) return 0.25; // 4 Hz when hidden
-    bool active = app.physics.gamepad.keys != 0 || !app.input.activeKeys.empty() ||
-                  app.input.leftMouseDown || app.input.rightMouseDown || app.input.otherMouseDown ||
-                  app.demoActive || app.isDragging || app.activeResizeCorner >= 0 ||
-                  app.isRotating || app.pendingMenuAfterAlt ||
-                  (now - app.input.lastKeyActivityTime < 1.5) ||
-                  (now - app.input.lastMouseMoveTime < 1.5) ||
-                  (now - app.input.lastMouseClickTime < 1.5) ||
-                  app.physics.petHeadIntensity > 0.05f ||
-                  app.physics.petBodyIntensity > 0.05f ||
-                  app.physics.isSkinSwapping();
+    bool active = app.demoActive || app.isDragging || app.activeResizeCorner >= 0 ||
+                  app.isRotating || app.pendingMenuAfterAlt;
+    bool musicActive = false;
+    bool sleeping = false;
+    for (int i = 0; i < app.multiCatCount; ++i) {
+        const CatPhysics& physics = physicsFor(app, i);
+        const InputEngine& input = app.routedInputs[i];
+        active = active || physics.gamepad.keys != 0 || !input.activeKeys.empty() ||
+                 input.leftMouseDown || input.rightMouseDown || input.otherMouseDown ||
+                 (now - input.lastKeyActivityTime < 1.5) ||
+                 (now - input.lastMouseMoveTime < 1.5) ||
+                 (now - input.lastMouseClickTime < 1.5) ||
+                 physics.petHeadIntensity > 0.05f ||
+                 physics.petBodyIntensity > 0.05f ||
+                 physics.isSkinSwapping();
+        musicActive = musicActive || physics.musicIntensity > 0.01f || physics.isMusicPlaying;
+        sleeping = sleeping || physics.sleepiness > 0.5f;
+    }
     if (active) return FRAME_INTERVAL; // 60 Hz when active
     // Keep the headphone animation at 30 Hz after keyboard and mouse input stops (#52).
-    if (app.physics.musicIntensity > 0.01f || app.physics.isMusicPlaying) return 1.0 / 30.0;
-    if (app.physics.sleepiness > 0.5f) return 0.10; // 10 Hz when sleeping
+    if (musicActive) return 1.0 / 30.0;
+    if (sleeping) return 0.10; // 10 Hz when sleeping
     return 0.05; // 20 Hz when idle awake
 }
 
@@ -5057,7 +5709,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
         case WM_LBUTTONDBLCLK:
             if (app && hwnd == app->hwnd) {
-                if (app->settings.isEditMode) {
+                if (app->settings.isEditMode && app->multiCatCount == 1) {
                     RECT wr = {};
                     wr = catCanvasRect(hwnd);
                     int w = std::max(1, (int)(wr.right - wr.left));
@@ -5075,7 +5727,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                         return 0;
                     }
                 }
-                app->settings.isEditMode = !app->settings.isEditMode;
+                if (app->multiCatCount == 1) app->settings.isEditMode = !app->settings.isEditMode;
             }
             return 0;
 
@@ -5123,7 +5775,8 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 app->dragMouseButton = 1;
                 app->dragStartCursor = cur;
                 app->dragStartWinOrigin = { wr.left, wr.top };
-                app->physics.setDragging(app->settings.enableDragAnimation, 0.0f);
+                app->draggedCatIndex = catIndexAtPoint(*app, wr, cur);
+                physicsFor(*app, app->draggedCatIndex).setDragging(app->settings.enableDragAnimation, 0.0f);
                 SetCapture(hwnd);
             }
             return 0;
@@ -5162,9 +5815,9 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 GetCursorPos(&cur);
                 float dx = std::fabs((float)(cur.x - app->resizeAnchorScreenPt.x));
                 float dy = std::fabs((float)(cur.y - app->resizeAnchorScreenPt.y));
-                float newScale = std::clamp(std::max(dx / CatPhysics::CanvasWidth, dy / CatPhysics::CanvasHeight), 0.45f, 2.50f);
-                int nw = (int)std::round(CatPhysics::CanvasWidth * newScale);
-                int nh = (int)std::round(CatPhysics::CanvasHeight * newScale);
+                float newScale = std::clamp(std::max(dx / sceneWidth(*app), dy / sceneHeight(*app)), 0.45f, 2.50f);
+                int nw = (int)std::round(sceneWidth(*app) * newScale);
+                int nh = (int)std::round(sceneHeight(*app) * newScale);
                 int nx = (app->activeResizeCorner == 0 || app->activeResizeCorner == 2)
                     ? (app->resizeAnchorScreenPt.x - nw) : app->resizeAnchorScreenPt.x;
                 int ny = (app->activeResizeCorner == 0 || app->activeResizeCorner == 1)
@@ -5190,7 +5843,8 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     app->dragMouseButton = 2;
                     app->dragStartCursor = app->rButtonDownCursor;
                     app->dragStartWinOrigin = { wr.left, wr.top };
-                    app->physics.setDragging(app->settings.enableDragAnimation, 0.0f);
+                    app->draggedCatIndex = catIndexAtPoint(*app, wr, app->rButtonDownCursor);
+                    physicsFor(*app, app->draggedCatIndex).setDragging(app->settings.enableDragAnimation, 0.0f);
                 }
             }
             if (app && app->isDragging) {
@@ -5200,7 +5854,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 if (!activeBtnDown) {
                     app->isDragging = false;
                     app->dragMouseButton = 0;
-                    app->physics.setDragging(false);
+                    physicsFor(*app, app->draggedCatIndex).setDragging(false);
                     if (GetCapture() == hwnd) ReleaseCapture();
                     RECT wr = {};
                     wr = catCanvasRect(hwnd);
@@ -5222,7 +5876,8 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 float c = std::cos(rad), s = std::sin(rad);
                 float localDx = stepDx * c - stepDy * s;
                 float localDy = stepDx * s + stepDy * c;
-                app->physics.setDragging(app->settings.enableDragAnimation, app->settings.flipHorizontal ? -localDx : localDx, localDy);
+                physicsFor(*app, app->draggedCatIndex).setDragging(app->settings.enableDragAnimation,
+                    app->settings.flipHorizontal ? -localDx : localDx, localDy);
                 setCatClientBounds(*app, nx, ny, 0, 0, nullptr, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
             }
             return 0;
@@ -5252,7 +5907,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             if (app && app->isDragging && app->dragMouseButton != 2) {
                 app->isDragging = false;
                 app->dragMouseButton = 0;
-                app->physics.setDragging(false);
+                physicsFor(*app, app->draggedCatIndex).setDragging(false);
                 if (GetCapture() == hwnd) ReleaseCapture();
                 RECT wr = {};
                 wr = catCanvasRect(hwnd);
@@ -5297,7 +5952,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 if (app->isDragging && app->dragMouseButton == 2) {
                     app->isDragging = false;
                     app->dragMouseButton = 0;
-                    app->physics.setDragging(false);
+                    physicsFor(*app, app->draggedCatIndex).setDragging(false);
                     if (GetCapture() == hwnd) ReleaseCapture();
                     RECT wr = {};
                     wr = catCanvasRect(hwnd);
@@ -5336,7 +5991,7 @@ LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 app->dragMouseButton = 0;
                 if (app->isDragging) {
                     app->isDragging = false;
-                    app->physics.setDragging(false);
+                    physicsFor(*app, app->draggedCatIndex).setDragging(false);
                 }
             }
             return 0;
@@ -5733,6 +6388,16 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     CatSettings::loadStatsFromRegistry(app.statsDay, app.input.totalKeystrokesToday, app.physics.totalPetSessions);
     app.lastSavedPetSessions = app.physics.totalPetSessions;
     app.skins.reload();
+    if (!loadMultiCatConfig(app)) {
+        app.multiCatCount = 1;
+        app.inputOwners = {{0, 0, 0, 0, 0}};
+        MessageBoxW(nullptr,
+            pickLang(app.settings.language,
+                L"\u5DF2\u5FFD\u7565\u65E0\u6548\u7684\u591A\u732B\u8BBE\u7F6E\uFF0C\u5E76\u56DE\u9000\u5230\u539F\u6709\u7684\u5355\u732B\u6A21\u5F0F\u3002\u53EF\u5728\u8BBE\u7F6E\u4E2D\u91CD\u65B0\u914D\u7F6E\u3002",
+                L"Invalid multi-cat settings were ignored. KuroCat has started in the original single-cat mode; review the setup in Settings.",
+                L"\u041D\u0435\u043A\u043E\u0440\u0440\u0435\u043A\u0442\u043D\u044B\u0435 \u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438 \u043A\u043E\u0442\u043E\u0432 \u0438\u0433\u043D\u043E\u0440\u0438\u0440\u043E\u0432\u0430\u043D\u044B. KuroCat \u0437\u0430\u043F\u0443\u0449\u0435\u043D \u0432 \u043E\u0434\u0438\u043D\u043E\u0447\u043D\u043E\u043C \u0440\u0435\u0436\u0438\u043C\u0435; \u043F\u0440\u043E\u0432\u0435\u0440\u044C\u0442\u0435 \u043D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0438."),
+            L"KuroCat", MB_OK | MB_ICONWARNING);
+    }
     app.kbLibrary.reload();
     app.isElevated = isCurrentProcessElevated();
 
@@ -5741,7 +6406,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     if (app.settings.runAsAdmin && !app.isElevated && !noElevate) {
         if (hMutex) { CloseHandle(hMutex); hMutex = nullptr; }
         if (relaunchSelfElevated(L"--takeover --no-elevate")) {
-            CatSettings::saveStatsToRegistry(app.statsDay, app.input.totalKeystrokesToday, app.physics.totalPetSessions);
+            CatSettings::saveStatsToRegistry(app.statsDay, app.input.totalKeystrokesToday, totalPetSessions(app));
             g_app = nullptr;
             return 0;
         }
@@ -5766,13 +6431,16 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
         if (today != app.statsDay) {
             app.statsDay = today;
             app.input.totalKeystrokesToday = 1;
-            CatSettings::saveStatsToRegistry(app.statsDay, app.input.totalKeystrokesToday, app.physics.totalPetSessions);
+            CatSettings::saveStatsToRegistry(app.statsDay, app.input.totalKeystrokesToday, totalPetSessions(app));
         } else if (app.input.totalKeystrokesToday % 10 == 0) {
-            CatSettings::saveStatsToRegistry(app.statsDay, app.input.totalKeystrokesToday, app.physics.totalPetSessions);
+            CatSettings::saveStatsToRegistry(app.statsDay, app.input.totalKeystrokesToday, totalPetSessions(app));
         }
-        auto label = app.settings.showKeyBadges ? layoutKeyBadge(k, scanCode) : std::wstring{};
-        app.physics.triggerKeyDown(k, app.settings, activeSkin(app).typingStyle == SkinTypingStyle::Douni,
-                                   &app.input.activeKeys, label);
+        const int target = app.inputOwners[PeripheralKeyboard];
+        CatSettings settings = settingsForCat(app, target);
+        const SkinSpec& skin = activeSkinFor(app, target);
+        auto label = settings.showKeyBadges ? layoutKeyBadge(k, scanCode) : std::wstring{};
+        physicsFor(app, target).triggerKeyDown(k, settings, skin.typingStyle == SkinTypingStyle::Douni,
+                                               &app.input.activeKeys, label);
     };
     app.input.onMouseClick = [&](int btn, bool down) {
         if (down && app.settings.isEditMode && !app.isDragging && !app.isRotating && app.activeResizeCorner < 0) {
@@ -5794,7 +6462,11 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
                 }
             }
         }
-        app.physics.triggerMouseClick(btn, down, app.settings, activeSkin(app).renderStyle == SkinRenderStyle::Douni || activeSkin(app).renderStyle == SkinRenderStyle::Beagle);
+        const int target = app.inputOwners[PeripheralMouse];
+        CatSettings settings = settingsForCat(app, target);
+        const SkinSpec& skin = activeSkinFor(app, target);
+        physicsFor(app, target).triggerMouseClick(btn, down, settings,
+            skin.renderStyle == SkinRenderStyle::Douni || skin.renderStyle == SkinRenderStyle::Beagle);
     };
 
     WNDCLASSEXW wc = {};
@@ -5970,7 +6642,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int) {
     app.audioThreadCv.notify_all();
     if (app.audioThread.joinable()) app.audioThread.join();
 
-    CatSettings::saveStatsToRegistry(app.statsDay, app.input.totalKeystrokesToday, app.physics.totalPetSessions);
+    CatSettings::saveStatsToRegistry(app.statsDay, app.input.totalKeystrokesToday, totalPetSessions(app));
     g_app = nullptr;
     CatRenderer::cleanupGdiplusCaches();
     Gdiplus::GdiplusShutdown(gdipToken);

@@ -40,6 +40,9 @@ public:
     Pt mouseVelocity = { 0.0f, 0.0f };
     float rawDeltaAccumX = 0.0f;
     float rawDeltaAccumY = 0.0f;
+    bool routedState = false;
+    bool routedTabletConnected = false;
+    int routedKpm = 0;
 
     int totalKeystrokesToday = 0;
     bool isRawInputRegistered = false;
@@ -169,6 +172,7 @@ public:
     }
 
     bool isTabletConnected() const {
+        if (routedState) return routedTabletConnected;
         if (tabletHardwareFound_) return true;
         if (lastTabletEventTime_ <= 0.0) return false;
         double now = nowSeconds();
@@ -176,6 +180,10 @@ public:
         // If no external physical tablet is connected and regular mouse input resumed, return cleanly to mouse
         if (lastRegularMouseEventTime_ > lastTabletEventTime_ + 1.2) return false;
         return true;
+    }
+
+    bool isTabletInUse() const {
+        return isTabletConnected() && lastTabletEventTime_ > lastRegularMouseEventTime_;
     }
 
     static bool isKnownTabletVid(DWORD vid) {
@@ -419,6 +427,7 @@ public:
 
     /// Called at 60Hz from main loop to compute smooth cursor velocity (works in desktop & locked-cursor games!).
     void pollMouse(float dt) {
+        if (routedState) return;
         double now = nowSeconds();
         if (now - lastTabletScanTime_ > 2.5) {
             refreshTabletPresence(now);
@@ -455,6 +464,7 @@ public:
     }
 
     int currentKPM() const {
+        if (routedState) return routedKpm;
         return (int)recentKeyTimes_.size() * 6;
     }
 

@@ -61,6 +61,10 @@ struct CatSettings {
     kuropad::Preferences gamepad;
     bool showKeyBadges = true;
     bool showMouseBadges = true;
+    bool showKeyboardPeripheral = true;
+    bool showMousePeripheral = true;
+    bool showTabletPeripheral = true;
+    float mousePeripheralOffsetX = 0.0f;
     bool showKeyLegends = true;
     bool footEasterEgg = true;
     bool tailEasterEgg = true;
@@ -387,6 +391,7 @@ public:
     static constexpr Pt RightPawRest    = { 204.0f, 235.0f };
     static constexpr Pt HindFootRest    = { 214.0f, 234.0f };
     static constexpr Pt MouseBaseCenter = { 78.0f, 258.0f };
+    float mousePeripheralOffsetX = 0.0f;
 
     Spring2D leftPaw{LeftPawRest};
     Spring2D rightPaw{RightPawRest};
@@ -663,7 +668,8 @@ public:
                 std::wstring lbl = (button == 0) ? pickLang(settings.language, L"\u5DE6\u952E", L"LMB", L"ЛКМ")
                                  : (button == 1) ? pickLang(settings.language, L"\u53F3\u952E", L"RMB", L"ПКМ")
                                                  : pickLang(settings.language, L"\u4E2D\u952E", L"MMB", L"СКМ");
-                Pt pt = { MouseBaseCenter.x + mouseOffset.point().x, MouseBaseCenter.y + mouseOffset.point().y - 6.0f };
+                Pt pt = { MouseBaseCenter.x + settings.mousePeripheralOffsetX + mouseOffset.point().x,
+                          MouseBaseCenter.y + mouseOffset.point().y - 6.0f };
                 spawnFloatingKeycap(lbl, pt, now);
             }
         } else {
@@ -790,6 +796,7 @@ public:
 
     void step(float rawDt, const RECT& windowRect, InputEngine& engine, const CatSettings& settings,
               bool douniTyping = false, bool douniSkin = false, bool isClassicBuiltIn = false, bool beagleSkin = false) {
+        mousePeripheralOffsetX = settings.mousePeripheralOffsetX;
         float dt = std::min(rawDt, 1.0f / 25.0f);
         time += dt;
         engine.pollMouse(dt);
@@ -1076,7 +1083,8 @@ public:
         mousePressRight.step(dt, 400.0f, 24.0f);
         mousePressMiddle.step(dt, 400.0f, 24.0f);
 
-        Pt liveMouse = { MouseBaseCenter.x + mouseOffset.point().x, MouseBaseCenter.y + mouseOffset.point().y };
+        Pt liveMouse = { MouseBaseCenter.x + mousePeripheralOffsetX + mouseOffset.point().x,
+                         MouseBaseCenter.y + mouseOffset.point().y };
 
         isTabletActive = (settings.tabletMode == 1) || (settings.tabletMode == 0 && engine.isTabletConnected());
         if (isTabletActive) {
