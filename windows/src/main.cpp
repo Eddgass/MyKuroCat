@@ -1794,6 +1794,7 @@ CatSettings settingsForCat(const AppState& app, int index) {
     settings.showKeyboardPeripheral = app.inputOwners[PeripheralKeyboard] == index;
     settings.showMousePeripheral = app.inputOwners[PeripheralMouse] == index;
     settings.showTabletPeripheral = app.inputOwners[PeripheralTablet] == index;
+    settings.tiltMouseTowardPaw = app.multiCatCount > 1 && settings.showMousePeripheral;
     if (app.multiCatCount > 1 && settings.showMousePeripheral) {
         const float gapMidpointX =
             (CatPhysics::CanvasWidth - (float)multiCatStride(app)) * 0.5f;
@@ -1823,7 +1824,9 @@ int sceneWidth(const AppState& app) {
     return (int)CatPhysics::CanvasWidth + (app.multiCatCount - 1) * multiCatStride(app);
 }
 
-int sceneHeight(const AppState&) { return (int)CatPhysics::CanvasHeight; }
+int sceneHeight(const AppState& app) {
+    return (int)CatPhysics::CanvasHeight + (app.multiCatCount > 1 ? 46 : 0);
+}
 
 RECT catCellRect(const AppState& app, const RECT& scene, int index) {
     const float scaleX = (float)(scene.right - scene.left) / sceneWidth(app);
@@ -5476,7 +5479,53 @@ void tickAndRender(AppState& app) {
         const float deskBackY = CatPhysics::CanvasHeight - 76.0f;
         const float deskFrontY = CatPhysics::CanvasHeight - 26.0f;
         const float deskBottomY = CatPhysics::CanvasHeight;
+        const float deskLegBottomY = (float)sceneHeight(app) - 5.0f;
         const float backInset = 24.0f;
+
+        auto drawDeskLeg = [&](float centerX) {
+            const float topY = deskFrontY + 12.0f;
+            const Gdiplus::PointF topLeft(centerX - 9.0f, topY);
+            const Gdiplus::PointF topRight(centerX + 9.0f, topY);
+            const Gdiplus::PointF bottomRight(centerX + 15.0f, deskLegBottomY);
+            const Gdiplus::PointF bottomLeft(centerX - 15.0f, deskLegBottomY);
+            Gdiplus::GraphicsPath legPath;
+            legPath.StartFigure();
+            legPath.AddLine(topLeft, topRight);
+            legPath.AddBezier(topRight,
+                Gdiplus::PointF(centerX + 11.0f, topY + 16.0f),
+                Gdiplus::PointF(centerX + 14.0f, deskLegBottomY - 12.0f),
+                bottomRight);
+            legPath.AddBezier(bottomRight,
+                Gdiplus::PointF(centerX + 10.0f, deskLegBottomY + 2.0f),
+                Gdiplus::PointF(centerX - 10.0f, deskLegBottomY + 2.0f),
+                bottomLeft);
+            legPath.AddBezier(bottomLeft,
+                Gdiplus::PointF(centerX - 14.0f, deskLegBottomY - 12.0f),
+                Gdiplus::PointF(centerX - 11.0f, topY + 16.0f),
+                topLeft);
+            legPath.CloseFigure();
+
+            Gdiplus::LinearGradientBrush legBrush(
+                Gdiplus::PointF(centerX - 15.0f, 0.0f), Gdiplus::PointF(centerX + 15.0f, 0.0f),
+                Gdiplus::Color(255, 188, 130, 75), Gdiplus::Color(255, 105, 59, 34));
+            g.FillPath(&legBrush, &legPath);
+            Gdiplus::Pen legEdge(Gdiplus::Color(255, 83, 48, 29), 1.0f);
+            g.DrawPath(&legEdge, &legPath);
+            Gdiplus::Pen legHighlight(Gdiplus::Color(130, 246, 202, 139), 1.0f);
+            g.DrawBezier(&legHighlight,
+                Gdiplus::PointF(centerX - 6.0f, topY + 3.0f),
+                Gdiplus::PointF(centerX - 8.0f, topY + 19.0f),
+                Gdiplus::PointF(centerX - 12.0f, deskLegBottomY - 12.0f),
+                Gdiplus::PointF(centerX - 12.0f, deskLegBottomY - 4.0f));
+            Gdiplus::Pen legGrain(Gdiplus::Color(80, 76, 43, 25), 0.8f);
+            g.DrawBezier(&legGrain,
+                Gdiplus::PointF(centerX + 3.0f, topY + 4.0f),
+                Gdiplus::PointF(centerX + 1.0f, topY + 18.0f),
+                Gdiplus::PointF(centerX + 9.0f, deskLegBottomY - 15.0f),
+                Gdiplus::PointF(centerX + 7.0f, deskLegBottomY - 3.0f));
+        };
+        drawDeskLeg(38.0f);
+        drawDeskLeg(deskWidth - 38.0f);
 
         Gdiplus::PointF facePoints[4] = {
             { 0.0f, deskFrontY }, { deskWidth, deskFrontY },
@@ -5486,10 +5535,16 @@ void tickAndRender(AppState& app) {
         facePath.AddPolygon(facePoints, 4);
         Gdiplus::LinearGradientBrush faceBrush(
             Gdiplus::PointF(0.0f, deskFrontY), Gdiplus::PointF(0.0f, deskBottomY),
-            Gdiplus::Color(255, 139, 88, 57), Gdiplus::Color(255, 94, 56, 38));
+            Gdiplus::Color(255, 180, 125, 70), Gdiplus::Color(255, 119, 73, 41));
         g.FillPath(&faceBrush, &facePath);
-        Gdiplus::Pen faceEdge(Gdiplus::Color(255, 83, 50, 34), 1.2f);
+        Gdiplus::Pen faceEdge(Gdiplus::Color(255, 83, 48, 29), 1.0f);
         g.DrawPath(&faceEdge, &facePath);
+
+        Gdiplus::Pen faceGrain(Gdiplus::Color(65, 91, 52, 29), 0.8f);
+        for (float t : { 0.32f, 0.68f }) {
+            const float y = deskFrontY + (deskBottomY - deskFrontY) * t;
+            g.DrawLine(&faceGrain, 12.0f, y, deskWidth - 12.0f, y + 1.0f);
+        }
 
         Gdiplus::PointF topPoints[4] = {
             { backInset, deskBackY }, { deskWidth - backInset, deskBackY },
@@ -5499,19 +5554,25 @@ void tickAndRender(AppState& app) {
         topPath.AddPolygon(topPoints, 4);
         Gdiplus::LinearGradientBrush topBrush(
             Gdiplus::PointF(0.0f, deskBackY), Gdiplus::PointF(0.0f, deskFrontY),
-            Gdiplus::Color(255, 205, 169, 124), Gdiplus::Color(255, 165, 119, 80));
+            Gdiplus::Color(255, 231, 199, 146), Gdiplus::Color(255, 185, 125, 72));
         g.FillPath(&topBrush, &topPath);
-        Gdiplus::Pen topEdge(Gdiplus::Color(255, 91, 59, 40), 1.3f);
+        Gdiplus::Pen topEdge(Gdiplus::Color(255, 91, 54, 31), 1.0f);
         g.DrawPath(&topEdge, &topPath);
 
-        Gdiplus::Pen grain(Gdiplus::Color(52, 112, 72, 49), 0.8f);
-        for (float t : { 0.34f, 0.68f }) {
+        Gdiplus::Pen grain(Gdiplus::Color(70, 110, 67, 35), 0.9f);
+        for (float t : { 0.28f, 0.58f, 0.82f }) {
             const float y = deskBackY + (deskFrontY - deskBackY) * t;
             const float inset = backInset * (1.0f - t);
-            g.DrawLine(&grain, inset + 8.0f, y, deskWidth - inset - 8.0f, y);
+            const float left = inset + 8.0f;
+            const float right = deskWidth - inset - 8.0f;
+            g.DrawBezier(&grain,
+                Gdiplus::PointF(left, y),
+                Gdiplus::PointF(left + (right - left) * 0.32f, y + 1.5f),
+                Gdiplus::PointF(left + (right - left) * 0.68f, y - 1.0f),
+                Gdiplus::PointF(right, y + 1.0f));
         }
-        Gdiplus::Pen frontLip(Gdiplus::Color(190, 229, 188, 137), 1.0f);
-        g.DrawLine(&frontLip, 2.0f, deskFrontY + 2.0f, deskWidth - 2.0f, deskFrontY + 2.0f);
+        Gdiplus::Pen frontLip(Gdiplus::Color(220, 91, 54, 31), 1.2f);
+        g.DrawLine(&frontLip, 2.0f, deskFrontY + 1.0f, deskWidth - 2.0f, deskFrontY + 1.0f);
     }
     for (int i = 0; i < app.multiCatCount; ++i) {
         Gdiplus::GraphicsState state = g.Save();

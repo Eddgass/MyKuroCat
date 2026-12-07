@@ -1516,7 +1516,7 @@ private:
 
         GraphicsState st = g.Save();
         g.TranslateTransform(center.x, center.y + pressShift);
-        g.RotateTransform(0.22f * RadToDeg);
+        g.RotateTransform(physics.tiltMouseTowardPaw ? -18.0f : 0.22f * RadToDeg);
 
         SolidBrush shadowBrush(Color(60, 0, 0, 0));
         g.FillEllipse(&shadowBrush, -13.5f, -9.5f, 27.0f, 31.0f);
@@ -5025,7 +5025,8 @@ private:
                                          glowBaseColor, eyePrimary(eyeTheme), ink, catLW, mouseBlend < 0.18f);
                 } else if (!isTablet && settings.showMousePeripheral) {
                     drawDouniComicMouse(lg, mouseCenter, physics.mousePressLeft.value, physics.mousePressRight.value,
-                                        mouseBodyColor, kbBevelColor, mouseWheelColor, glowBaseColor, ink, catLW, physics.mousePressMiddle.value);
+                                        mouseBodyColor, kbBevelColor, mouseWheelColor, glowBaseColor, ink, catLW,
+                                        physics.mousePressMiddle.value, physics.tiltMouseTowardPaw);
                 }
                 if (settings.showKeyboardPeripheral) {
                     drawDouniV2Keyboard(lg, physics, kbDeckColor, kbBevelColor, kbKeyColor, kbAccentColor, glowBaseColor,
@@ -5163,7 +5164,8 @@ private:
                                  glowBaseColor, eyePrimary(eyeTheme), ink, catLW, mouseBlend < 0.18f);
         } else if (!isTablet && settings.showMousePeripheral) {
             drawDouniComicMouse(g, mouseCenter, physics.mousePressLeft.value, physics.mousePressRight.value,
-                                mouseBodyColor, kbBevelColor, mouseWheelColor, glowBaseColor, ink, catLW, physics.mousePressMiddle.value);
+                                mouseBodyColor, kbBevelColor, mouseWheelColor, glowBaseColor, ink, catLW,
+                                physics.mousePressMiddle.value, physics.tiltMouseTowardPaw);
         }
 
         {
@@ -6430,7 +6432,8 @@ private:
                                          glowBaseColor, eyePrimary(eyeTheme), ink, catLW, mouseBlend < 0.18f);
                 } else {
                     drawDouniComicMouse(lg, mouseCenter, physics.mousePressLeft.value, physics.mousePressRight.value,
-                                        mouseBodyColor, kbBevelColor, mouseWheelColor, glowBaseColor, ink, catLW, physics.mousePressMiddle.value);
+                                        mouseBodyColor, kbBevelColor, mouseWheelColor, glowBaseColor, ink, catLW,
+                                        physics.mousePressMiddle.value, physics.tiltMouseTowardPaw);
                 }
                 lg.Restore(gs);
             });
@@ -7120,7 +7123,8 @@ private:
         Gdiplus::Color glowColor,
         Gdiplus::Color ink,
         float lw,
-        float pressMiddle = 0.0f
+        float pressMiddle = 0.0f,
+        bool tiltTowardPaw = false
     ) {
         using namespace Gdiplus;
         float pressShift = std::max({pressLeft, pressRight, pressMiddle}) * 5.0f;
@@ -7138,7 +7142,7 @@ private:
         }
 
         g.TranslateTransform(center.x, center.y + pressShift);
-        g.RotateTransform(-0.34f * RadToDeg);
+        g.RotateTransform(tiltTowardPaw ? 18.0f : -0.34f * RadToDeg);
 
         constexpr float rx = 46.0f, ry = 33.0f;
         Pen inkPen(ink, lw);

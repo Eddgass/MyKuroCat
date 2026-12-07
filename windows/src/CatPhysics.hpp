@@ -64,6 +64,7 @@ struct CatSettings {
     bool showKeyboardPeripheral = true;
     bool showMousePeripheral = true;
     bool showTabletPeripheral = true;
+    bool tiltMouseTowardPaw = false;
     float mousePeripheralOffsetX = 0.0f;
     bool showKeyLegends = true;
     bool footEasterEgg = true;
@@ -391,6 +392,7 @@ public:
     static constexpr Pt RightPawRest    = { 204.0f, 235.0f };
     static constexpr Pt HindFootRest    = { 214.0f, 234.0f };
     static constexpr Pt MouseBaseCenter = { 78.0f, 258.0f };
+    bool tiltMouseTowardPaw = false;
     float mousePeripheralOffsetX = 0.0f;
 
     Spring2D leftPaw{LeftPawRest};
@@ -796,6 +798,7 @@ public:
 
     void step(float rawDt, const RECT& windowRect, InputEngine& engine, const CatSettings& settings,
               bool douniTyping = false, bool douniSkin = false, bool isClassicBuiltIn = false, bool beagleSkin = false) {
+        tiltMouseTowardPaw = settings.tiltMouseTowardPaw;
         mousePeripheralOffsetX = settings.mousePeripheralOffsetX;
         float dt = std::min(rawDt, 1.0f / 25.0f);
         time += dt;
